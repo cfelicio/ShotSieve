@@ -1,5 +1,13 @@
 # ShotSieve
 
+[![CI](https://github.com/cfelicio/ShotSieve/actions/workflows/ci.yml/badge.svg)](https://github.com/cfelicio/ShotSieve/actions/workflows/ci.yml)
+[![Model Smoke](https://github.com/cfelicio/ShotSieve/actions/workflows/model-smoke.yml/badge.svg)](https://github.com/cfelicio/ShotSieve/actions/workflows/model-smoke.yml)
+[![Release](https://img.shields.io/github/v/release/cfelicio/ShotSieve?sort=semver)](https://github.com/cfelicio/ShotSieve/releases)
+[![Downloads](https://img.shields.io/github/downloads/cfelicio/ShotSieve/total)](https://github.com/cfelicio/ShotSieve/releases)
+[![License: AGPL-3.0-or-later](https://img.shields.io/badge/License-AGPL--3.0--or--later-blue.svg)](LICENSE)
+[![Python 3.13+](https://img.shields.io/badge/python-3.13%2B-3776AB.svg)](pyproject.toml)
+[![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS%20arm64-lightgrey)](README.md#choose-a-package-or-runtime)
+
 ShotSieve is a local-first photo culling app. It analyzes images on your
 machine, ranks them with optional learned image-quality models, and gives you
 the final keep/reject decision in a visual review workflow. The default server
