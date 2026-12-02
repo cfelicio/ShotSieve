@@ -452,13 +452,18 @@
       if (groupPairsToggle) {
         groupPairsToggle.checked = persisted.groupRawJpeg ?? true;
         state.groupRawJpeg = groupPairsToggle.checked;
-        groupPairsToggle.addEventListener("change", () => {
-          state.groupRawJpeg = groupPairsToggle.checked;
-          uiStateStore.scheduleUiStateSave();
-          if (grid?.loadQueue) {
-            grid.loadQueue();
-          }
-        });
+        if (groupPairsToggle.dataset.eventsInstalled !== "true") {
+          groupPairsToggle.dataset.eventsInstalled = "true";
+          groupPairsToggle.addEventListener("change", () => {
+            state.groupRawJpeg = groupPairsToggle.checked;
+            state.page = 0;
+            clearActiveSelection();
+            uiStateStore.scheduleUiStateSave();
+            if (grid?.loadQueue) {
+              Promise.resolve(grid.loadQueue()).catch(handleError);
+            }
+          });
+        }
       }
       document.getElementById("ignore-rules-input").value = persisted.ignoreRules || "";
       if (!currentLibraryRoot() && persisted.libraryRoot) {

@@ -219,14 +219,14 @@
       const entries = [];
 
       for (const failure of comparisonSetupFailureDetails(comparison)) {
-        entries.push(`${failure.filename} — ${failure.reason}`);
+        entries.push(`${failure.filename} - ${failure.reason}`);
       }
 
       for (const row of rows) {
         const filename = pathLeaf(row?.path || "") || String(row?.path || "Unknown file");
         const failures = comparisonFailureDetails(row, modelNames);
         for (const failure of failures) {
-          entries.push(`${filename} — ${failure.label}: ${failure.errorText}`);
+          entries.push(`${filename} - ${failure.label}: ${failure.errorText}`);
         }
       }
 

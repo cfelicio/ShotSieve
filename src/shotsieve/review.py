@@ -513,7 +513,13 @@ def list_review_files(
         FROM files
         LEFT JOIN scores ON scores.file_id = files.id
         LEFT JOIN review_state ON review_state.file_id = files.id
-        LEFT JOIN file_pairs ON file_pairs.primary_file_id = files.id
+        LEFT JOIN file_pairs
+          ON file_pairs.primary_file_id = files.id
+         AND file_pairs.companion_file_id = (
+             SELECT MIN(fp.companion_file_id)
+               FROM file_pairs fp
+              WHERE fp.primary_file_id = files.id
+         )
         LEFT JOIN files AS companion_file ON companion_file.id = file_pairs.companion_file_id
         """,
         where_clause,
@@ -684,7 +690,13 @@ def get_review_file_detail(connection, file_id: int) -> dict[str, object] | None
         FROM files
         LEFT JOIN scores ON scores.file_id = files.id
         LEFT JOIN review_state ON review_state.file_id = files.id
-        LEFT JOIN file_pairs ON file_pairs.primary_file_id = files.id
+        LEFT JOIN file_pairs
+          ON file_pairs.primary_file_id = files.id
+         AND file_pairs.companion_file_id = (
+             SELECT MIN(fp.companion_file_id)
+               FROM file_pairs fp
+              WHERE fp.primary_file_id = files.id
+         )
         LEFT JOIN files AS companion_file ON companion_file.id = file_pairs.companion_file_id
         WHERE files.id = ?
         """,
@@ -723,6 +735,7 @@ def update_review_state(
     delete_marked: bool | None = None,
     export_marked: bool | None = None,
     updated_time: str,
+    group_pairs: bool = True,
 ) -> None:
     if file_id <= 0:
         raise ValueError("file_id must be a positive integer")
@@ -740,7 +753,7 @@ def update_review_state(
     if file_row is None:
         raise ValueError("file_id does not exist in the cache")
 
-    target_ids = get_all_paired_file_ids(connection, [file_id])
+    target_ids = get_all_paired_file_ids(connection, [file_id]) if group_pairs else [file_id]
     for target_fid in target_ids:
         existing = connection.execute(
             "SELECT decision_state, delete_marked, export_marked FROM review_state WHERE file_id = ?",
@@ -782,6 +795,7 @@ def update_review_state_batch(
     delete_marked: bool | None = None,
     export_marked: bool | None = None,
     updated_time: str,
+    group_pairs: bool = True,
 ) -> int:
     normalized_ids = normalize_file_ids(file_ids)
     if decision_state is not None and decision_state not in VALID_DECISION_STATES:
@@ -802,7 +816,7 @@ def update_review_state_batch(
         raise ValueError("One or more file_ids do not exist in the cache")
 
     existing_by_id = {}
-    target_ids = get_all_paired_file_ids(connection, normalized_ids)
+    target_ids = get_all_paired_file_ids(connection, normalized_ids) if group_pairs else normalized_ids
     for id_batch in iter_sqlite_id_batches(connection, target_ids):
         placeholders = ",".join("?" for _ in id_batch)
         existing_rows = connection.execute(

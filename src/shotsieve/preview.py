@@ -426,7 +426,7 @@ def _try_extract_raw_thumbnail(
                 else:
                     preview_path.write_bytes(thumb.data)
         except (OSError, UnidentifiedImageError, ValueError):
-            # Thumbnail was written but unreadable — treat as failed extraction.
+            # Thumbnail was written but unreadable; treat as failed extraction.
             return None
 
         final_w = raw_width if (raw_width and raw_height) else width
@@ -441,7 +441,7 @@ def _try_extract_raw_thumbnail(
         )
 
     if thumb.format == bitmap_format:
-        # Bitmap thumbnail — decode via PIL and save as JPEG.
+        # Bitmap thumbnail: decode via PIL and save as JPEG.
         try:
             image = Image.fromarray(thumb.data)
             width, height = image.size

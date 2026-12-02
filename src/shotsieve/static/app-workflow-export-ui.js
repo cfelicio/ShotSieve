@@ -121,7 +121,11 @@
         });
       }
 
-      document.getElementById("export-confirm").addEventListener("click", async () => {
+      const exportConfirmButton = document.getElementById("export-confirm");
+      exportConfirmButton.addEventListener("click", async () => {
+        if (exportConfirmButton.disabled) {
+          return;
+        }
         const destination = document.getElementById("export-destination").value.trim();
         if (!destination) {
           showToast("Choose a destination folder.", "error");
@@ -138,41 +142,52 @@
           successPrefix: selectedMode === "move" ? "Move complete" : "Copy complete",
         };
 
+        exportConfirmButton.disabled = true;
         let selectionRequest;
-        try {
-          selectionRequest = await request.resolveRequest();
-        } catch (err) {
-          handleError(err);
-          return;
-        }
-
-        if (!selectionRequest?.count) {
-          showToast(request.emptyResultMessage, "error");
-          return;
-        }
-
-        let folderExists = true;
-        try {
-          await fetchJson(`/api/fs/list?path=${encodeURIComponent(destination)}`);
-        } catch {
-          folderExists = false;
-        }
-
         let createDestination = false;
-        if (!folderExists) {
-          const confirmCreate = confirm(`Destination folder does not exist:\n${destination}\n\nDo you want to create it?`);
-          if (!confirmCreate) {
+        try {
+          try {
+            selectionRequest = await request.resolveRequest();
+          } catch (err) {
+            handleError(err);
             return;
           }
-          createDestination = true;
-        }
 
-        if (selectedMode === "move") {
-          const msg = `Move ${selectionRequest.count} file(s) to ${destination}?\n\nThis will remove the original files and replace them at the new location.`;
-          if (!confirm(msg)) {
-            showToast("Move cancelled. Originals were not touched.");
+          if (!selectionRequest?.count) {
+            showToast(request.emptyResultMessage, "error");
             return;
           }
+
+          let folderExists = true;
+          try {
+            await fetchJson(`/api/fs/list?path=${encodeURIComponent(destination)}`);
+          } catch (err) {
+            const errMsg = String(err?.message || "");
+            const isMissingFolder = /must point to an existing directory|not found|does not exist|no such file|404/i.test(errMsg);
+            if (!isMissingFolder) {
+              handleError(err);
+              return;
+            }
+            folderExists = false;
+          }
+
+          if (!folderExists) {
+            const confirmCreate = confirm(`Destination folder does not exist:\n${destination}\n\nDo you want to create it?`);
+            if (!confirmCreate) {
+              return;
+            }
+            createDestination = true;
+          }
+
+          if (selectedMode === "move") {
+            const msg = `Move ${selectionRequest.count} file(s) to ${destination}?\n\nThis will remove the original files and replace them at the new location.`;
+            if (!confirm(msg)) {
+              showToast("Move cancelled. Originals were not touched.");
+              return;
+            }
+          }
+        } finally {
+          exportConfirmButton.disabled = false;
         }
 
         dialog.close();

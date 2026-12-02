@@ -539,3 +539,87 @@ def test_load_embedded_pip_main_suppresses_distutils_replacement_warning(
 
     assert pip_main is fake_main
     assert recorded == []
+
+
+def test_process_is_alive_and_sidecar_lock_reclaims_reaped_child_pid(tmp_path: Path) -> None:
+    import subprocess
+    from shotsieve.model_assets import _process_is_alive
+
+    assert _process_is_alive(os.getpid()) is True
+
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait(timeout=10)
+    dead_pid = child.pid
+    assert _process_is_alive(dead_pid) is False
+
+    site_packages = tmp_path / "site-packages"
+    site_packages.mkdir()
+    lock_path = site_packages.with_name(f".{site_packages.name}{bootstrap_sidecar.SIDECAR_LOCK_SUFFIX}")
+    lock_path.write_text(f"pid={dead_pid}\n", encoding="utf-8")
+
+    with bootstrap_sidecar._sidecar_install_lock(site_packages):
+        assert lock_path.exists()
+        assert f"pid={os.getpid()}" in lock_path.read_text(encoding="utf-8")
+    assert not lock_path.exists()
+
+
+def test_normalize_manifest_location_rejects_http_scheme() -> None:
+    with pytest.raises(SystemExit, match="Insecure 'http://'"):
+        bootstrap_module._normalize_manifest_location("http://example.com/bootstrap-manifest.json")
+    assert bootstrap_module._normalize_manifest_location("https://example.com/m.json") == "https://example.com/m.json"
+    assert bootstrap_module._normalize_manifest_location("file:///tmp/m.json") == "file:///tmp/m.json"
+
+
+def test_download_archive_cleans_partial_file_and_uses_local_fallback_on_incomplete_read(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import http.client
+
+    fallback_file = tmp_path / "fallback.zip"
+    fallback_file.write_bytes(b"complete-local-archive")
+    archive_path = tmp_path / "downloads" / "runtime.zip"
+    archive_path.parent.mkdir()
+
+    asset = bootstrap_module.RuntimeAsset(
+        id="windows-cpu",
+        platform="windows",
+        runtime="cpu",
+        archive_name="runtime.zip",
+        executable_name="ShotSieve-CPU.exe",
+        variant_folder_name="ShotSieve-CPU",
+        url="https://example.com/runtime.zip",
+        sha256="a" * 64,
+    )
+
+    class BrokenResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self, size: int = -1) -> bytes:
+            raise http.client.IncompleteRead(b"partial")
+
+    monkeypatch.setattr(bootstrap_module, "open_url", lambda url: BrokenResponse())
+    monkeypatch.setattr(bootstrap_module, "find_local_runtime_archive", lambda name: fallback_file)
+
+    bootstrap_module._download_archive_with_local_fallback(asset=asset, archive_path=archive_path)
+    assert archive_path.read_bytes() == b"complete-local-archive"
+
+
+def test_duplicate_desktop_port_bind_fails_cleanly(tmp_path: Path) -> None:
+    from shotsieve.web import build_review_server
+
+    db1 = tmp_path / "db1.db"
+    db2 = tmp_path / "db2.db"
+    server1 = build_review_server(db1, host="127.0.0.1", port=0)
+    port = server1.server_address[1]
+    try:
+        if sys.platform == "win32":
+            with pytest.raises(OSError):
+                build_review_server(db2, host="127.0.0.1", port=port)
+    finally:
+        server1.server_close()
+

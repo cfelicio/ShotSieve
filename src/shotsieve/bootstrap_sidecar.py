@@ -531,20 +531,17 @@ def _sidecar_install_lock(site_packages: Path):
                 owner_text = lock_path.read_text(encoding="utf-8")
                 owner_value = owner_text.partition("=")[2].strip()
                 if owner_value:
-                    os.kill(int(owner_value), 0)
-            except (FileNotFoundError, ProcessLookupError):
-                try:
-                    lock_path.unlink(missing_ok=True)
-                except OSError:
-                    pass
-            except ValueError:
+                    from shotsieve.model_assets import _process_is_alive
+
+                    if not _process_is_alive(owner_value):
+                        try:
+                            lock_path.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+            except FileNotFoundError:
                 pass
-            except OSError as exc:
-                if exc.errno == errno.ESRCH:
-                    try:
-                        lock_path.unlink(missing_ok=True)
-                    except OSError:
-                        pass
+            except OSError:
+                pass
             if time.monotonic() >= deadline:
                 raise TimeoutError(f"Timed out waiting for sidecar install lock '{lock_path}'.")
             time.sleep(SIDECAR_LOCK_POLL_SECONDS)

@@ -182,10 +182,10 @@ def test_select_analysis_path_accepts_pil_native_formats_and_rejects_optional_de
     cr2_file = tmp_path / "photo.cr2"
     cr2_file.write_bytes(b"fake-cr2-data")
 
-    # .webp is PIL-native — should be accepted for direct analysis.
+    # .webp is PIL-native; should be accepted for direct analysis.
     assert select_analysis_path(str(webp_file), None, None) == webp_file
 
-    # .heif/.heic require pillow_heif which may not be installed — should be
+    # .heif/.heic require pillow_heif which may not be installed; should be
     # rejected to avoid the silent 50.0 fallback score poisoning.
     assert select_analysis_path(str(heif_file), None, None) is None
     assert select_analysis_path(str(heic_file), None, None) is None

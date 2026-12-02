@@ -84,9 +84,20 @@ def enforce_decode_budget(
         )
 
 
+_NON_IMAGE_WARNING_CATEGORIES = (
+    ResourceWarning,
+    DeprecationWarning,
+    PendingDeprecationWarning,
+    ImportWarning,
+    BytesWarning,
+)
+
+
 def _format_captured_warnings(captured: list[warnings.WarningMessage]) -> str | None:
     messages: list[str] = []
     for warning in captured:
+        if issubclass(warning.category, _NON_IMAGE_WARNING_CATEGORIES):
+            continue
         message = str(warning.message).strip()
         if not message:
             continue
@@ -116,7 +127,7 @@ def open_image_with_warnings(
 
     with _IMAGE_HEADER_WARNING_LOCK:
         with warnings.catch_warnings(record=True) as recorded:
-            warnings.simplefilter("always")
+            warnings.simplefilter("always", UserWarning)
             previous_max_image_pixels = Image.MAX_IMAGE_PIXELS
             if max_pixels is not None:
                 # Pillow's default threshold is independent of ShotSieve's

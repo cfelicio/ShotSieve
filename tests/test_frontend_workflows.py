@@ -589,7 +589,7 @@ def test_active_library_scope_separates_totals_and_resets_review_state(scoped_ch
     expect(chromium_page.locator("#queue-list")).to_contain_text("b-001.jpg")
 
     chromium_page.locator("#root-filter").select_option("")
-    expect(chromium_page.locator("#review-scope-context")).to_have_text("All libraries — global catalog view")
+    expect(chromium_page.locator("#review-scope-context")).to_have_text("All libraries - global catalog view")
     expect(chromium_page.locator("#review-scope-context")).to_have_attribute("data-scope", "global")
     expect(chromium_page.locator("#page-info")).to_contain_text("1–60 of 62")
 
@@ -805,7 +805,7 @@ def test_compare_failure_rendering_surfaces_warning_banner_and_failure_aware_sum
     warning = chromium_page.locator("#compare-results-warning")
     expect(warning).to_be_visible()
     expect(warning).to_contain_text("Some model runs failed:")
-    expect(warning).to_contain_text("broken.jpg — TOPIQ (Recommended): Model weights missing")
+    expect(warning).to_contain_text("broken.jpg - TOPIQ (Recommended): Model weights missing")
 
     topiq_summary = chromium_page.locator("#compare-summary-cards .compare-summary-card", has_text="TOPIQ (Recommended)")
     expect(topiq_summary).to_be_visible()
@@ -926,7 +926,7 @@ def test_compare_setup_failure_without_rows_keeps_warning_and_empty_state_visibl
     warning = chromium_page.locator("#compare-results-warning")
     expect(warning).to_be_visible()
     expect(warning).to_contain_text("Some model runs failed:")
-    expect(warning).to_contain_text("broken.heic — HEIF preview generation failed")
+    expect(warning).to_contain_text("broken.heic - HEIF preview generation failed")
 
     empty_state = chromium_page.locator("#compare-empty")
     expect(empty_state).to_be_visible()

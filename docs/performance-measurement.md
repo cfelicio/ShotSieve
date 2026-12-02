@@ -19,7 +19,7 @@ Do not tune indexes, change pagination, or split catalogs until measurements ide
 
 **Yes, for filesystem, preview, and model measurements.** Use a local representative sample to measure directory walking, image decoding, preview generation, and learned-IQA execution. A public or uploaded data source is not required and is usually less representative than the user's actual camera workflow.
 
-Use a copy of photos rather than originals if possible. Benchmark output should contain only aggregate timings and counts—never file paths, filenames, EXIF values, or image content.
+Use a copy of photos rather than originals if possible. Benchmark output should contain only aggregate timings and counts, never file paths, filenames, EXIF values, or image content.
 
 ## Prepare a representative local sample
 

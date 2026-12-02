@@ -91,7 +91,7 @@ def test_pyproject_dependency_floors_match_qualified_versions() -> None:
 
     assert _requirements_from_project(project["dependencies"]) == {
         "numpy": "2.5.3",
-        "pillow": "12.3.0",
+        "pillow": "13.0.0",
     }
     assert _requirements_from_project(extras["format-loaders"]) == {
         "pillow-heif": "1.8.0",

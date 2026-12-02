@@ -736,12 +736,18 @@ def main() -> None:
         raise SystemExit(0 if check_runtime(data_dir) else 1)
     db_path = data_dir / "shotsieve.db"
 
-    serve_review_ui(
-        db_path=db_path,
-        host=args.host,
-        port=args.port,
-        open_browser=not args.no_browser,
-    )
+    try:
+        serve_review_ui(
+            db_path=db_path,
+            host=args.host,
+            port=args.port,
+            open_browser=not args.no_browser,
+        )
+    except OSError as exc:
+        raise SystemExit(
+            f"ShotSieve could not bind to http://{args.host}:{args.port}: {exc}. "
+            "Another ShotSieve instance or local service may already be listening on this port."
+        ) from exc
 
 
 if __name__ == "__main__":

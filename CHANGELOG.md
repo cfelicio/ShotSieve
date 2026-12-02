@@ -2,6 +2,36 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.5.3] - 2026-12-01
+
+### Fixed
+
+- Preserved RAW+JPEG companions when *"Group RAW+JPEG/HEIF pairs"* is disabled
+  (`group_pairs=false`) during single/batch review updates and file deletions,
+  and deduplicated paired IDs across 500-file bulk delete/export batches.
+- Unlinked stale `file_pairs` rows during partial-pair moves (`raw_only`,
+  `rendered_only`, `none`) or diverged directory moves so deleting the remaining
+  source file cannot affect the moved file.
+- Prevented duplicate review rows and dropped RAW companions when one JPEG has
+  multiple RAW companions (e.g. `.CR3` + `.DNG`), made the `RAW` format filter
+  match paired cards under `group_pairs=true`, and mirrored existing scores and
+  review state when late-added pair members are reconciled.
+- Filtered unrelated process-wide warnings (such as `ResourceWarning` and
+  `DeprecationWarning`) out of `open_image_with_warnings` so healthy photos are
+  not falsely marked with `last_error` issues.
+- Replaced `os.kill(pid, 0)` with Windows `OpenProcess`/`GetExitCodeProcess`
+  liveness probes for sidecar install locks and model preparation recovery.
+- Disabled Windows `SO_REUSEADDR` port hijacking on the local HTTP server and
+  surfaced an actionable error when another instance already owns the port.
+- Rejected insecure `http://` bootstrap manifest URLs and broadened mid-stream
+  download error cleanup/local fallback in `bootstrap_assets.py`.
+- Fixed `#group-pairs-toggle` duplicate `change` listener stacking, mobile
+  `Review` horizontal overflow with long library paths, export dialog
+  double-submit/error classification, and added a clear *"Photos scanned, not
+  yet analyzed"* Review empty state.
+- Enforced strict exit-code propagation on Windows CI/release workflow steps
+  and raised the `Pillow` dependency floor to `>=13.0.0`.
+
 ## [0.5.2] - 2026-11-14
 
 ### Added

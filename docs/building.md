@@ -136,7 +136,7 @@ The authoritative artifact names are:
 | `macos-cpu` | `ShotSieve-CPU` | `ShotSieve-macos-cpu-arm64.tar.gz` |
 | `macos-apple-mps` | `ShotSieve-Apple-MPS` | `ShotSieve-macos-apple-mps-arm64.tar.gz` |
 
-Both macOS targets are arm64. The bootstrap launcher rejects Intel macOS
+Both macOS targets are arm64. The bootstrap helper rejects Intel macOS
 instead of downloading the arm64 `macos-cpu` archive; use the source install
 for Intel CPU use.
 

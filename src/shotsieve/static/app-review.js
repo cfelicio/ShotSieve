@@ -197,7 +197,20 @@
         </article>
       `;
         }).join("")
-      : `
+      : (() => {
+        const scopeStats = state.overview?.active_library || state.overview?.summary || null;
+        const discoveredCount = Number(scopeStats?.total_files || 0);
+        const scoredCount = Number(scopeStats?.scored_files || 0);
+        if (discoveredCount > 0 && scoredCount === 0) {
+          return `
+      <div class="queue-empty-state">
+        <div class="empty-icon">✨</div>
+        <h3>Photos scanned, not yet analyzed</h3>
+        <p class="muted">${discoveredCount} photo${discoveredCount === 1 ? "" : "s"} discovered, but none have quality scores yet. Run Analyze in the Library tab to score them.</p>
+      </div>
+    `;
+        }
+        return `
       <div class="queue-empty-state">
         <div class="empty-icon">📁</div>
         <h3>No photos found</h3>
@@ -205,6 +218,7 @@
         <button type="button" class="ghost" data-action="clear-filters">Clear Filters</button>
       </div>
     `;
+      })();
 
     queueList.scrollTop = previousScroll;
 

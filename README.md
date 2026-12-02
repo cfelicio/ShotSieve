@@ -56,7 +56,7 @@ The release matrix contains ten runtime packs:
 - Linux: CPU, NVIDIA CUDA, Intel XPU, AMD ROCm
 - macOS arm64: CPU and Apple MPS
 
-Packaged macOS runtimes are Apple Silicon (arm64) only. The bootstrap launcher
+Packaged macOS runtimes are Apple Silicon (arm64) only. The bootstrap helper
 rejects Intel macOS rather than selecting an incompatible arm64 archive. Intel
 Macs can use the source installation with CPU scoring.
 

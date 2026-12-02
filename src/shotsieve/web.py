@@ -128,6 +128,7 @@ def _server_busy_response() -> bytes:
 class BoundedReviewHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 16
+    allow_reuse_address = sys.platform != "win32"
 
     def __init__(
         self,

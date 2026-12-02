@@ -10,6 +10,8 @@
   border: 1px solid var(--edge-mark);
   border-radius: var(--radius-panel);
   margin-bottom: 14px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .topbar-filter-row {
@@ -17,15 +19,20 @@
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+  min-width: 0;
 }
 
 .topbar-filter-row .filter-search-wrap {
   flex: 1 1 220px;
-  min-width: 180px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .topbar-filter-row .filter-select-wrap {
   flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .topbar-filter-row input[type="search"],
@@ -36,6 +43,10 @@
   background: var(--midnight-bath);
   color: var(--ink-body);
   border: 1px solid var(--edge-mark);
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .advanced-filters-panel {

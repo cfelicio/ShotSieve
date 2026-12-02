@@ -6,7 +6,7 @@ import stat
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Sequence
 
 from shotsieve.db import get_all_paired_file_ids, iter_sqlite_id_batches, normalize_path_case
 from shotsieve.models import (
@@ -152,12 +152,12 @@ def export_files(
     elif pair_mode == "raw_only":
         target_unique_ids = []
         for fid in unique_ids:
-            companion_row = connection.execute(
-                "SELECT companion_file_id FROM file_pairs WHERE primary_file_id = ?",
+            companion_rows = connection.execute(
+                "SELECT companion_file_id FROM file_pairs WHERE primary_file_id = ? ORDER BY companion_file_id ASC",
                 (fid,),
-            ).fetchone()
-            if companion_row is not None:
-                target_unique_ids.append(int(companion_row["companion_file_id"]))
+            ).fetchall()
+            if companion_rows:
+                target_unique_ids.extend(int(row["companion_file_id"]) for row in companion_rows)
             else:
                 target_unique_ids.append(fid)
         target_unique_ids = list(dict.fromkeys(target_unique_ids))
@@ -195,6 +195,9 @@ def export_files(
         except BaseException as exc:
             _stop_with_unprocessed(summary, rows, 0, exc, mode=mode, cancelled=isinstance(exc, InterruptedError))
 
+    unlink_pairs = mode == "move" and pair_mode != "both"
+    moved_ids: list[int] = []
+
     for index, row in enumerate(rows, start=1):
         if cancel_check is not None:
             try:
@@ -215,10 +218,13 @@ def export_files(
             destination=dest_path,
             mode=mode,
             preview_cache_root=preview_cache_root,
+            unlink_pairs=unlink_pairs,
         )
         summary.add(outcome.result)
         summary.copied += outcome.copied
         summary.moved += outcome.moved
+        if outcome.moved:
+            moved_ids.append(int(row["id"]))
         for warning_stage, warning in outcome.warnings:
             summary.add_warning(
                 file_id=int(row["id"]),
@@ -227,6 +233,8 @@ def export_files(
                 error=warning,
             )
         if outcome.error is not None:
+            if mode == "move" and not unlink_pairs and moved_ids:
+                _unlink_diverged_pairs(connection, moved_ids)
             _append_unprocessed_rows(summary, rows[index:], action=mode, error=outcome.error)
             attach_file_operation_summary(
                 outcome.error,
@@ -242,7 +250,43 @@ def export_files(
             raise outcome.error
         _emit_progress(progress_callback, index, total_files, summary, rows, index, mode)
 
+    if mode == "move" and not unlink_pairs and moved_ids:
+        _unlink_diverged_pairs(connection, moved_ids)
+
     return summary
+
+
+def _unlink_diverged_pairs(connection, moved_ids: Sequence[int]) -> None:
+    """Remove pair links whose primary and companion no longer share a directory."""
+    unique_moved = list(dict.fromkeys(int(fid) for fid in moved_ids))
+    if not unique_moved:
+        return
+    diverged: list[tuple[int, int]] = []
+    for id_batch in iter_sqlite_id_batches(connection, unique_moved):
+        placeholders = ",".join("?" for _ in id_batch)
+        pair_rows = connection.execute(
+            f"""
+            SELECT fp.primary_file_id, fp.companion_file_id,
+                   p.path AS primary_path, c.path AS companion_path
+              FROM file_pairs fp
+              JOIN files p ON p.id = fp.primary_file_id
+              JOIN files c ON c.id = fp.companion_file_id
+             WHERE fp.primary_file_id IN ({placeholders})
+                OR fp.companion_file_id IN ({placeholders})
+            """,
+            (*id_batch, *id_batch),
+        ).fetchall()
+        for pair_row in pair_rows:
+            p_path = Path(pair_row["primary_path"])
+            c_path = Path(pair_row["companion_path"])
+            if canonical_path_key(p_path.parent) != canonical_path_key(c_path.parent):
+                diverged.append((int(pair_row["primary_file_id"]), int(pair_row["companion_file_id"])))
+    if diverged:
+        connection.executemany(
+            "DELETE FROM file_pairs WHERE primary_file_id = ? AND companion_file_id = ?",
+            diverged,
+        )
+        connection.commit()
 
 
 def _process_export_row(
@@ -252,6 +296,7 @@ def _process_export_row(
     destination: Path,
     mode: str,
     preview_cache_root: Path | None,
+    unlink_pairs: bool = False,
 ) -> _ExportRowOutcome:
     """Run validation and one copy/move without mutating the aggregate summary."""
     source = Path(row["path"])
@@ -308,6 +353,7 @@ def _process_export_row(
         target=target,
         mode=mode,
         preview_cache_root=preview_cache_root,
+        unlink_pairs=unlink_pairs,
     )
 
 
@@ -380,6 +426,7 @@ def _move_export_row(
     target: Path,
     mode: str,
     preview_cache_root: Path | None,
+    unlink_pairs: bool = False,
 ) -> _ExportRowOutcome:
     """Transfer one source, then reconcile the catalog before cleanup."""
     try:
@@ -434,6 +481,11 @@ def _move_export_row(
             "UPDATE files SET path = ?, path_key = ?, preview_path = NULL, preview_status = 'missing', move_managed = 1 WHERE id = ?",
             (str(target), canonical_path_key(target), row["id"]),
         )
+        if unlink_pairs:
+            connection.execute(
+                "DELETE FROM file_pairs WHERE primary_file_id = ? OR companion_file_id = ?",
+                (row["id"], row["id"]),
+            )
         # Persist each moved row so a later filesystem or database failure does
         # not roll back paths for files already moved on disk.
         connection.commit()

@@ -473,7 +473,7 @@ class TestMovePreviewCleanup:
                 file_ids=[ids_by_name["alpha.jpg"]],
                 destination=str(dest),
                 mode="move",
-                # No preview_cache_root — should leave preview file alone
+                # No preview_cache_root; should leave preview file alone
             )
 
         assert result.moved == 1

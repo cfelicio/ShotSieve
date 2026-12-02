@@ -56,12 +56,14 @@ revision to detect a catalog change before a bulk mutation.
 ### Review and file actions
 
 `POST /api/review` updates one file. Its payload contains `file_id` and may
-include a decision state plus delete/export mark changes.
+include a decision state plus delete/export mark changes, and optional
+`group_pairs` (boolean, defaults to `true`; when `false`, only `file_id` is
+updated without mirroring to its RAW/JPEG companion).
 
 `POST /api/review/batch` accepts either a page-level selection (`file_ids`,
 page selection, and `selection_revision`) or a filter/scope selection plus the
-revision. A stale revision is rejected instead of applying the operation to a
-different catalog.
+revision, plus optional `group_pairs` (boolean, defaults to `true`). A stale
+revision is rejected instead of applying the operation to a different catalog.
 
 `POST /api/files/open` accepts `{ "file_id": ID }` and asks the local file
 manager to reveal the source file. The response reports `opened`, `path`, and

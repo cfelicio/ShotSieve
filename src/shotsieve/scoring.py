@@ -94,7 +94,7 @@ def _default_preview_workers(resource_profile: str | None = None) -> int:
     """Scale preview workers with available CPU cores and system RAM.
 
     Uses :func:`recommended_cpu_workers` which adapts to both core count
-    and available RAM — preventing OOM on machines with many cores but
+    and available RAM, preventing OOM on machines with many cores but
     limited memory (e.g. 64-core / 4 GB cloud VMs).
     """
     return recommended_cpu_workers(resource_profile)
@@ -1235,7 +1235,7 @@ def needs_score_update(
     if force:
         return True
 
-    # No score row exists yet — always needs scoring.
+    # No score row exists yet; always needs scoring.
     if row["existing_score_id"] is None:
         return True
 

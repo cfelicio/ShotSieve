@@ -228,15 +228,19 @@ def _handle_review_post_routes(handler: Any, context: WebRouteContext, parsed: A
     if parsed.path == "/api/review":
         payload = deps.read_json_body(handler, max_body_size=context.max_request_body_size)
         file_id = deps.required_int(payload.get("file_id"), name="file_id", minimum=1)
+        group_pairs_raw = deps.optional_bool(payload.get("group_pairs"), name="group_pairs")
+        group_pairs = True if group_pairs_raw is None else group_pairs_raw
+        review_kwargs: dict[str, Any] = {
+            "file_id": file_id,
+            "decision_state": deps.optional_string(payload.get("decision_state")),
+            "delete_marked": deps.optional_bool(payload.get("delete_marked"), name="delete_marked"),
+            "export_marked": deps.optional_bool(payload.get("export_marked"), name="export_marked"),
+            "updated_time": deps.utc_now(),
+        }
+        if not group_pairs:
+            review_kwargs["group_pairs"] = False
         with deps.database(context.db_path) as connection:
-            deps.update_review_state(
-                connection,
-                file_id=file_id,
-                decision_state=deps.optional_string(payload.get("decision_state")),
-                delete_marked=deps.optional_bool(payload.get("delete_marked"), name="delete_marked"),
-                export_marked=deps.optional_bool(payload.get("export_marked"), name="export_marked"),
-                updated_time=deps.utc_now(),
-            )
+            deps.update_review_state(connection, **review_kwargs)
             detail = deps.get_review_file_detail(connection, file_id)
         emit_json(handler, detail or {"ok": True})
         return True
@@ -244,13 +248,20 @@ def _handle_review_post_routes(handler: Any, context: WebRouteContext, parsed: A
     if parsed.path == "/api/review/batch":
         payload = deps.read_json_body(handler, max_body_size=context.max_request_body_size)
         selection = _route(context, "_parse_selection_payload", _parse_selection_payload)(deps, payload)
+        if selection is not None:
+            group_pairs = bool(selection.get("group_pairs", True))
+        else:
+            group_pairs_raw = deps.optional_bool(payload.get("group_pairs"), name="group_pairs")
+            group_pairs = True if group_pairs_raw is None else group_pairs_raw
         with deps.database(context.db_path) as connection:
-            batch_kwargs = {
+            batch_kwargs: dict[str, Any] = {
                 "decision_state": deps.optional_string(payload.get("decision_state")),
                 "delete_marked": deps.optional_bool(payload.get("delete_marked"), name="delete_marked"),
                 "export_marked": deps.optional_bool(payload.get("export_marked"), name="export_marked"),
                 "updated_time": deps.utc_now(),
             }
+            if not group_pairs:
+                batch_kwargs["group_pairs"] = False
             if selection is None:
                 file_ids = deps.required_int_list(payload.get("file_ids"), name="file_ids")
                 snapshot_active = _begin_consistent_snapshot(connection)

@@ -45,7 +45,11 @@
         showToast("Wait for the selected photo to finish loading before reviewing it.", "error");
         return;
       }
-      const updatedDetail = await postJson("/api/review", { file_id: submittedId, ...payload });
+      const reviewPayload = { file_id: submittedId, ...payload };
+      if (state.groupRawJpeg === false) {
+        reviewPayload.group_pairs = false;
+      }
+      const updatedDetail = await postJson("/api/review", reviewPayload);
       if (typeof applyReviewUpdate === "function" && applyReviewUpdate(updatedDetail, { submittedId })) {
         await refreshOverview();
         if (typeof renderPagination === "function") {
@@ -215,7 +219,11 @@
         showToast("Select at least one result first.", "error");
         return;
       }
-      await postJson("/api/review/batch", { ...selectionRequest, ...payload });
+      const batchPayload = { ...selectionRequest, ...payload };
+      if (state.groupRawJpeg === false) {
+        batchPayload.group_pairs = false;
+      }
+      await postJson("/api/review/batch", batchPayload);
       showToast(`${message} (${selectionRequest.count} items).`);
       clearActiveSelection();
       await refreshWorkspace();

@@ -377,9 +377,45 @@ def reconcile_catalog_pairs(
                 """,
                 (primary_id, raw_id, now_text),
             )
+            _sync_new_pair_metadata(connection, primary_id, raw_id)
             newly_linked += 1
 
     return newly_linked
+
+
+def _sync_new_pair_metadata(connection, primary_id: int, companion_id: int) -> None:
+    """Mirror existing scores and review_state when a late-added pair member is linked."""
+    for src_id, dst_id in ((primary_id, companion_id), (companion_id, primary_id)):
+        connection.execute(
+            """
+            INSERT OR IGNORE INTO scores (
+                file_id, overall_score, learned_backend, learned_raw_score,
+                learned_score_normalized, learned_confidence,
+                source_modified_time, source_size_bytes, preset_name,
+                model_version, image_conversion_version, computed_time
+            )
+            SELECT
+                ?, s.overall_score, s.learned_backend, s.learned_raw_score,
+                s.learned_score_normalized, s.learned_confidence,
+                f.modified_time, f.size_bytes, s.preset_name,
+                s.model_version, s.image_conversion_version, s.computed_time
+              FROM scores s
+              JOIN files f ON f.id = ?
+             WHERE s.file_id = ?
+            """,
+            (dst_id, dst_id, src_id),
+        )
+        connection.execute(
+            """
+            INSERT OR IGNORE INTO review_state (
+                file_id, decision_state, delete_marked, export_marked, updated_time
+            )
+            SELECT ?, decision_state, delete_marked, export_marked, updated_time
+              FROM review_state
+             WHERE file_id = ?
+            """,
+            (dst_id, src_id),
+        )
 
 
 def escape_like(value: str) -> str:

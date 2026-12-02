@@ -211,7 +211,7 @@
         scopeContext.dataset.scope = "library";
         return;
       }
-      scopeContext.textContent = "All libraries — global catalog view";
+      scopeContext.textContent = "All libraries - global catalog view";
       scopeContext.dataset.scope = "global";
     }
 

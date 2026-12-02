@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import tarfile
@@ -403,7 +405,12 @@ def find_local_runtime_archive(archive_name: str) -> Path | None:
 
 def _normalize_manifest_location(raw_location: str) -> str:
     parsed = urllib.parse.urlparse(raw_location)
-    if parsed.scheme in {"http", "https", "file"}:
+    if parsed.scheme == "http":
+        raise SystemExit(
+            f"Insecure 'http://' bootstrap manifest URL is not permitted: {raw_location}. "
+            "Use 'https://' or a local 'file://' path."
+        )
+    if parsed.scheme in {"https", "file"}:
         return raw_location
 
     path_candidate = Path(raw_location).expanduser().resolve()
@@ -707,7 +714,7 @@ def _download_archive_with_local_fallback(*, asset: RuntimeAsset, archive_path: 
             except OSError:
                 pass
         raise
-    except (urllib.error.HTTPError, urllib.error.URLError):
+    except (urllib.error.HTTPError, urllib.error.URLError, http.client.HTTPException, ssl.SSLError, TimeoutError, OSError):
         try:
             archive_path.unlink(missing_ok=True)
         except OSError:

@@ -555,6 +555,27 @@ def test_review_listing_filters_to_files_with_issues_only(tmp_path: Path) -> Non
     assert _path_text(issue_items[0]).endswith("problem.jpg")
 
 
+def test_open_image_with_warnings_ignores_unrelated_resource_warnings(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import warnings
+    from PIL import Image
+    from shotsieve.image_conversion import open_image_with_warnings
+
+    photo = tmp_path / "clean.jpg"
+    create_image(photo)
+    real_open = Image.open
+
+    def open_with_gc_resource_warning(*args, **kwargs):
+        warnings.warn("unclosed <socket.socket>", ResourceWarning, stacklevel=2)
+        return real_open(*args, **kwargs)
+
+    monkeypatch.setattr(Image, "open", open_with_gc_resource_warning)
+    with open_image_with_warnings(photo) as (_image, warning_text):
+        assert warning_text is None
+
+
 def test_review_listing_filters_by_query_with_unicode_casefold(tmp_path: Path) -> None:
     db_path = tmp_path / "data" / "shotsieve.db"
     preview_dir = tmp_path / "previews"

@@ -22,6 +22,9 @@ jobs:
   test:
     name: test-${{ matrix.os }}-py${{ matrix.python-version }}
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     if: github.ref == 'refs/heads/0.5.x'
     strategy:
       fail-fast: false
@@ -101,6 +104,9 @@ jobs:
   build-tier1-portable-bundles:
     name: build-${{ matrix.id }}
     runs-on: ${{ matrix.runsOn }}
+    defaults:
+      run:
+        shell: bash
     if: github.ref == 'refs/heads/0.5.x'
     needs:
       - test
@@ -179,6 +185,7 @@ jobs:
         shell: pwsh
         run: |
           python scripts/build_portable_bundle.py --target ${{ matrix.id }} --plan | Set-Content -Path bundle-plan.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Smoke test portable bundle
         shell: pwsh
@@ -208,6 +215,7 @@ jobs:
           }
 
           & $launcher --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Exercise frozen target runtime installation and native imports
         shell: pwsh

@@ -359,7 +359,12 @@
       setBusyPhaseProgress({ percent: 0, phaseIndex: 1, phaseCount: 1, phaseLabel: "Deleting files" });
       const result = await runTrackedOperation({
         startPath: "/api/files/delete/start",
-        payload: { ...selectionRequest, delete_from_disk: true, count: selectionRequest.count },
+        payload: {
+          ...selectionRequest,
+          delete_from_disk: true,
+          ...(state.groupRawJpeg === false ? { group_pairs: false } : {}),
+          count: selectionRequest.count,
+        },
         fallbackLabel: "Deleting files",
         failureMessage: "Delete failed.",
       });

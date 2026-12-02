@@ -134,7 +134,11 @@ def _build_file_filters(
     return conditions, params
 
 
-def _build_format_filters(*, formats: Sequence[str] | None = None) -> tuple[list[str], list[object]]:
+def _build_format_filters(
+    *,
+    formats: Sequence[str] | None = None,
+    group_pairs: bool = False,
+) -> tuple[list[str], list[object]]:
     if not formats:
         return [], []
     
@@ -165,9 +169,16 @@ def _build_format_filters(*, formats: Sequence[str] | None = None) -> tuple[list
     
     sub_conditions: list[str] = []
     if target_formats:
-        placeholders = ", ".join("?" for _ in target_formats)
+        sorted_formats = sorted(target_formats)
+        placeholders = ", ".join("?" for _ in sorted_formats)
         sub_conditions.append(f"files.format IN ({placeholders})")
-        params.extend(target_formats)
+        params.extend(sorted_formats)
+        if group_pairs:
+            sub_conditions.append(
+                f"EXISTS (SELECT 1 FROM file_pairs fp JOIN files cf ON cf.id = fp.companion_file_id "
+                f"WHERE fp.primary_file_id = files.id AND cf.format IN ({placeholders}))"
+            )
+            params.extend(sorted_formats)
         
     if include_other:
         standard_sets = {"jpg", "jpeg", "png", "tif", "tiff", "heic", "heif", "hif"}
@@ -394,7 +405,7 @@ def _build_review_browser_where_from_request(
         _build_score_filters(require_scored=True, min_score=request.min_score, max_score=request.max_score),
         _build_review_state_filters(marked=request.marked),
         _build_issue_filters(issues=request.issues),
-        _build_format_filters(formats=request.formats),
+        _build_format_filters(formats=request.formats, group_pairs=request.group_pairs),
         _build_resolution_filters(
             min_mp=request.min_mp, max_mp=request.max_mp,
             min_width=request.min_width, max_width=request.max_width,

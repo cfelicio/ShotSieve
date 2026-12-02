@@ -24,6 +24,9 @@ jobs:
   offline-tests:
     name: offline-tests-${{ matrix.os }}-py${{ matrix.python-version }}
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     strategy:
       fail-fast: false
       matrix:

@@ -278,6 +278,12 @@ def _execute_delete_request(
     deps = cast(WebRouteDependencies, context.dependency_views.files)
     selection = _parse_bulk_operation_selection(context, deps, payload)
     delete_from_disk = deps.coerce_bool(payload.get("delete_from_disk"), default=False)
+    group_pairs = (
+        bool(selection.get("group_pairs", True))
+        if selection is not None
+        else deps.coerce_bool(payload.get("group_pairs"), default=True)
+    )
+    delete_pair_kwargs: dict[str, object] = {} if group_pairs else {"group_pairs": False}
     total_hint = _route(context, "_progress_total_hint", _progress_total_hint)(deps, payload)
 
     with deps.database(context.db_path) as connection:
@@ -308,6 +314,7 @@ def _execute_delete_request(
                     preview_cache_root=preview_cache_root,
                     progress_callback=_route(context, "_operation_progress_callback", _operation_progress_callback)(progress_callback, phase="deleting_files", offset=0, total_hint=total),
                     cancel_check=cancel_check,
+                    **delete_pair_kwargs,
                 ))
             except Exception:
                 _finish_consistent_snapshot(connection, active=snapshot_active, success=False)
@@ -330,6 +337,7 @@ def _execute_delete_request(
         batch_completed = False
         try:
             processed_so_far = 0
+            handled_ids: set[int] = set()
             if progress_callback is not None:
                 progress_callback(0, total_hint or 0, "deleting_files")
             for batch_index, file_ids in enumerate(batches):
@@ -337,15 +345,25 @@ def _execute_delete_request(
                 batch_completed = False
                 if cancel_check is not None:
                     cancel_check()
+                pending_ids = [file_id for file_id in file_ids if file_id not in handled_ids]
+                if not pending_ids:
+                    processed_so_far += len(file_ids)
+                    batch_completed = True
+                    if progress_callback is not None:
+                        progress_callback(processed_so_far, total_hint or processed_so_far, "deleting_files")
+                    continue
                 batch_total = total_hint if total_hint is not None else processed_so_far + len(file_ids)
                 batch_result = _route(context, "_delete_result_payload", _delete_result_payload)(deps.delete_files(
                     connection,
-                    file_ids=file_ids,
+                    file_ids=pending_ids,
                     delete_from_disk=delete_from_disk,
                     preview_cache_root=preview_cache_root,
                     progress_callback=_route(context, "_operation_progress_callback", _operation_progress_callback)(progress_callback, phase="deleting_files", offset=processed_so_far, total_hint=batch_total),
                     cancel_check=cancel_check,
+                    **delete_pair_kwargs,
                 ))
+                handled_ids.update(int(fid) for fid in batch_result.get("deleted_ids", ()))
+                handled_ids.update(pending_ids)
                 contract_enabled = contract_enabled or "items" in batch_result
                 delete_result["deleted_ids"].extend(batch_result["deleted_ids"])
                 delete_result["deleted_count"] += int(batch_result["deleted_count"])
@@ -493,6 +511,7 @@ def _execute_export_request(
         current_batch_index = 0
         batch_completed = False
         try:
+            handled_ids: set[int] = set()
             if progress_callback is not None:
                 progress_callback(0, total_hint or 0, phase)
             for batch_index, file_ids in enumerate(batches):
@@ -500,10 +519,17 @@ def _execute_export_request(
                 batch_completed = False
                 if cancel_check is not None:
                     cancel_check()
+                pending_ids = [file_id for file_id in file_ids if file_id not in handled_ids]
+                if not pending_ids:
+                    processed_so_far += len(file_ids)
+                    batch_completed = True
+                    if progress_callback is not None:
+                        progress_callback(processed_so_far, total_hint or processed_so_far, phase)
+                    continue
                 batch_total = total_hint if total_hint is not None else processed_so_far + len(file_ids)
                 batch_result = deps.export_files(
                     connection,
-                    file_ids=file_ids,
+                    file_ids=pending_ids,
                     destination=destination,
                     mode=mode,
                     preview_cache_root=preview_cache_root,
@@ -512,6 +538,13 @@ def _execute_export_request(
                     pair_mode=pair_mode,
                     create_destination=create_destination,
                 )
+                handled_ids.update(pending_ids)
+                raw_result_items = getattr(batch_result, "items", None)
+                if isinstance(raw_result_items, list):
+                    for item in raw_result_items:
+                        item_id = getattr(item, "file_id", None) if not isinstance(item, dict) else item.get("file_id")
+                        if isinstance(item_id, int):
+                            handled_ids.add(item_id)
                 if isinstance(batch_result, FileOperationSummary):
                     contract_enabled = True
                     operation_summary.merge(batch_result)

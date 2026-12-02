@@ -359,3 +359,138 @@ def test_selection_revision_with_grouping(tmp_path: Path) -> None:
     finally:
         connection.close()
 
+
+def test_ungrouped_delete_and_review_state_preserve_companion(tmp_path: Path) -> None:
+    db_path = tmp_path / "catalog.db"
+    initialize_database(db_path)
+
+    rendered_id, raw_id, jpg_path, raw_path = _create_sample_pair(db_path, tmp_path / "photos")
+    connection = connect(db_path)
+    try:
+        reconcile_catalog_pairs(connection)
+
+        update_review_state(
+            connection,
+            file_id=rendered_id,
+            decision_state="delete",
+            delete_marked=True,
+            updated_time="2026-12-01T00:00:00Z",
+            group_pairs=False,
+        )
+        connection.commit()
+
+        raw_state = connection.execute(
+            "SELECT decision_state, delete_marked FROM review_state WHERE file_id = ?",
+            (raw_id,),
+        ).fetchone()
+        assert raw_state is None
+
+        update_review_state_batch(
+            connection,
+            file_ids=[rendered_id],
+            decision_state="export",
+            delete_marked=False,
+            export_marked=True,
+            updated_time="2026-12-01T00:00:01Z",
+            group_pairs=False,
+        )
+        connection.commit()
+        assert connection.execute("SELECT 1 FROM review_state WHERE file_id = ?", (raw_id,)).fetchone() is None
+
+        delete_files(connection, file_ids=[rendered_id], delete_from_disk=True, group_pairs=False)
+        assert not jpg_path.exists()
+        assert raw_path.exists()
+        assert connection.execute("SELECT 1 FROM files WHERE id = ?", (raw_id,)).fetchone() is not None
+    finally:
+        connection.close()
+
+
+def test_partial_pair_move_unlinks_file_pairs_so_source_delete_preserves_moved_file(tmp_path: Path) -> None:
+    db_path = tmp_path / "catalog.db"
+    initialize_database(db_path)
+
+    rendered_id, raw_id, jpg_path, raw_path = _create_sample_pair(db_path, tmp_path / "photos")
+    dest_dir = tmp_path / "moved_raws"
+    dest_dir.mkdir()
+    connection = connect(db_path)
+    try:
+        reconcile_catalog_pairs(connection)
+        summary = export_files(
+            connection,
+            file_ids=[rendered_id],
+            destination=dest_dir,
+            mode="move",
+            pair_mode="raw_only",
+        )
+        assert summary.moved == 1
+        moved_raw = dest_dir / raw_path.name
+        assert moved_raw.exists()
+        assert not raw_path.exists()
+        assert jpg_path.exists()
+
+        # Pair link must be removed once the companion moved to another directory.
+        pair_count = connection.execute("SELECT COUNT(*) FROM file_pairs").fetchone()[0]
+        assert pair_count == 0
+
+        # Deleting the remaining JPEG (even with group_pairs=True) must not touch the moved RAW.
+        delete_files(connection, file_ids=[rendered_id], delete_from_disk=True, group_pairs=True)
+        assert not jpg_path.exists()
+        assert moved_raw.exists()
+        assert connection.execute("SELECT 1 FROM files WHERE id = ?", (raw_id,)).fetchone() is not None
+    finally:
+        connection.close()
+
+
+def test_multi_raw_companions_no_duplicate_review_rows_and_raw_only_exports_all(tmp_path: Path) -> None:
+    db_path = tmp_path / "catalog.db"
+    initialize_database(db_path)
+
+    photo_dir = tmp_path / "photos"
+    rendered_id, cr3_id, _, cr3_path = _create_sample_pair(db_path, photo_dir, stem="IMG_MULTI", raw_ext=".CR3")
+    dng_path = photo_dir / "IMG_MULTI.DNG"
+    dng_path.write_bytes(b"fake dng content")
+    dest_dir = tmp_path / "out_raws"
+    dest_dir.mkdir()
+
+    connection = connect(db_path)
+    try:
+        dng_id = connection.execute(
+            "INSERT INTO files(path, path_key, format, size_bytes, modified_time, width, height, scan_status) VALUES(?, ?, 'dng', 16, 1700000000.0, 4000, 3000, 'new')",
+            (str(dng_path), normalize_resolved_path(dng_path)),
+        ).lastrowid
+        connection.execute(
+            "INSERT INTO scores(file_id, overall_score, learned_score_normalized) VALUES(?, 88.0, 88.0)",
+            (rendered_id,),
+        )
+        connection.commit()
+
+        reconcile_catalog_pairs(connection)
+        connection.commit()
+
+        # Review listing must emit 1 card matching count_review_files.
+        items = list_review_files(connection, group_pairs=True)
+        total = count_review_files(connection, group_pairs=True)
+        assert total == 1
+        assert len(items) == 1
+        assert items[0]["id"] == rendered_id
+
+        # RAW format filter under group_pairs=True must include the paired card.
+        raw_filtered = list_review_files(connection, formats=["raw"], group_pairs=True)
+        assert len(raw_filtered) == 1
+        assert raw_filtered[0]["id"] == rendered_id
+
+        # raw_only export must copy both RAW companions without dropping the second.
+        summary = export_files(connection, file_ids=[rendered_id], destination=dest_dir, mode="copy", pair_mode="raw_only")
+        assert summary.copied == 2
+        assert (dest_dir / cr3_path.name).exists()
+        assert (dest_dir / dng_path.name).exists()
+
+        # Both RAWs inherited the JPEG's score on reconciliation.
+        for rid in (cr3_id, int(dng_id)):
+            score_row = connection.execute("SELECT overall_score FROM scores WHERE file_id = ?", (rid,)).fetchone()
+            assert score_row is not None and score_row["overall_score"] == 88.0
+    finally:
+        connection.close()
+
+
+

@@ -616,6 +616,7 @@ def delete_files(
     preview_cache_root: Path | None = None,
     progress_callback: Callable[[int, int], None] | None = None,
     cancel_check: Callable[[], None] | None = None,
+    group_pairs: bool = True,
 ) -> dict[str, object]:
     normalized_ids = normalize_file_ids(file_ids)
     trusted_roots = _trusted_delete_roots(connection) if delete_from_disk else ()
@@ -632,7 +633,7 @@ def delete_files(
     if len(rows) != len(normalized_ids):
         raise ValueError("One or more file_ids do not exist in the cache")
 
-    target_ids = get_all_paired_file_ids(connection, normalized_ids)
+    target_ids = get_all_paired_file_ids(connection, normalized_ids) if group_pairs else normalized_ids
     if target_ids != normalized_ids:
         for id_batch in iter_sqlite_id_batches(connection, target_ids):
             placeholders = ",".join("?" for _ in id_batch)

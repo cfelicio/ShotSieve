@@ -50,9 +50,9 @@ The variables below are read by the implementation. Values such as `1`,
 | `TORCH_HOME` | Torch/PyTorch model cache root. |
 | `XDG_CACHE_HOME` | Base cache root used when more specific cache roots are not set. |
 | `HF_HUB_OFFLINE` and `TRANSFORMERS_OFFLINE` | Make model loading/download behavior offline for a fresh process. Offline mode cannot satisfy a missing cache. |
-| `SHOTSIEVE_BOOTSTRAP_AUTO_INSTALL_TORCH` | Permit automatic target-specific Torch sidecar installation at startup. |
-| `SHOTSIEVE_BOOTSTRAP_AUTO_INSTALL_LEARNED_IQA` | Permit automatic installation of the optional learned-IQA package at startup. |
-| `SHOTSIEVE_BOOTSTRAP_MANIFEST_URL` | Override the bootstrap manifest URL or local manifest path. The `--manifest-url` bootstrap option takes precedence. |
+| `SHOTSIEVE_BOOTSTRAP_AUTO_INSTALL_TORCH` | Permit automatic target-specific Torch sidecar installation at startup. When this triggers a Torch runtime install, learned-IQA installation consent is also assumed for that startup pass. |
+| `SHOTSIEVE_BOOTSTRAP_AUTO_INSTALL_LEARNED_IQA` | Permit automatic installation of the optional learned-IQA package at startup when Torch is already installed. |
+| `SHOTSIEVE_BOOTSTRAP_MANIFEST_URL` | Override the bootstrap manifest URL (`https://` or local `file://` path; insecure `http://` URLs are rejected). The `--manifest-url` bootstrap option takes precedence. |
 | `SHOTSIEVE_GITHUB_TOKEN` or `GITHUB_TOKEN` | Optional token for private GitHub release assets used by bootstrap. |
 | `SHOTSIEVE_PERFORMANCE_LOGGING` | Emit opt-in aggregate performance JSON diagnostics. |
 | `SHOTSIEVE_RUN_PERFORMANCE_BASELINE` | Opt in to the performance-baseline test module; it is not part of the ordinary suite. |
