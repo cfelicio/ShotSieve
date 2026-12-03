@@ -312,7 +312,7 @@
     const filesProcessed = Math.max(0, Number(progress.files_processed || 0));
     const phase = String(progress.phase || "scanning").toLowerCase();
 
-    if (filesTotal > 0) {
+    if (filesTotal > 0 && filesProcessed <= filesTotal) {
       const percent = Math.min(99, scanProgressPercent(progress, filesTotalEstimate) ?? 0);
       if (phase === "failed") {
         return `Scanning failed at ${filesProcessed}/${filesTotal} (${Math.round(percent)}%) · ${elapsedText} elapsed`;

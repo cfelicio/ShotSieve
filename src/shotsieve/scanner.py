@@ -338,7 +338,7 @@ def scan_root(
         )
 
         if progress_callback is not None:
-            final_total = total_hint or scan_state.processed_count
+            final_total = max(total_hint, scan_state.processed_count)
             progress_callback(scan_state.processed_count, final_total, "scanning")
 
         _finalize_completed_scan(
@@ -416,7 +416,8 @@ def _scan_discovered_files(
         summary.files_seen += 1
         if progress_callback is not None:
             try:
-                progress_callback(state.processed_count, total_hint, "scanning")
+                reported_total = total_hint if total_hint >= state.processed_count else 0
+                progress_callback(state.processed_count, reported_total, "scanning")
             except InterruptedError:
                 state.processed_count = max(0, state.processed_count - 1)
                 summary.files_seen = max(0, summary.files_seen - 1)

@@ -1042,3 +1042,35 @@ def test_export_dialog_mode_switch_to_copy_does_not_prompt_move_warning(chromium
     page.wait_for_function("() => document.getElementById('export-dialog')?.open === false")
     expect(page.locator("#toast-region")).to_contain_text("Copy complete")
     assert not any("remove the original files" in m for m in dialog_messages)
+
+
+def test_scan_progress_message_drops_stale_total_hint_when_processed_exceeds_total(chromium_page) -> None:
+    page, _ = chromium_page
+    result = page.evaluate(
+        """
+        () => ({
+          staleHint: window.ShotSieveUtils.scanProgressMessage(
+            { phase: "scanning", files_processed: 20500, files_total: 4 },
+            471,
+            4,
+          ),
+          staleEstimateOnly: window.ShotSieveUtils.scanProgressMessage(
+            { phase: "scanning", files_processed: 20500, files_total: 0 },
+            471,
+            4,
+          ),
+          withinHint: window.ShotSieveUtils.scanProgressMessage(
+            { phase: "scanning", files_processed: 2, files_total: 4 },
+            10,
+            4,
+          ),
+        })
+        """
+    )
+
+    assert "20500 processed" in result["staleHint"]
+    assert "/4" not in result["staleHint"]
+    assert "20500 processed" in result["staleEstimateOnly"]
+    assert "/4" not in result["staleEstimateOnly"]
+    assert "2/4 (50%)" in result["withinHint"]
+

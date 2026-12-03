@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.5.4] - 2026-12-02
+
+### Fixed
+
+- Dropped stale cached `files_total_hint` denominators once streaming discovery
+  exceeds the prior cached count in `scan_root`, and guarded
+  `scanProgressMessage` so larger scans display `<N> processed` instead of a
+  stale `<N>/<old_total> (0%)` readout.
+
 ## [0.5.3] - 2026-12-01
 
 ### Fixed

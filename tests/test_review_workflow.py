@@ -576,6 +576,35 @@ def test_open_image_with_warnings_ignores_unrelated_resource_warnings(
         assert warning_text is None
 
 
+def test_scan_root_drops_stale_total_hint_once_processed_exceeds_hint(tmp_path: Path) -> None:
+    db_path = tmp_path / "data" / "shotsieve.db"
+    preview_dir = tmp_path / "previews"
+    photo_dir = tmp_path / "photos"
+    photo_dir.mkdir()
+    for index in range(6):
+        create_image(photo_dir / f"img_{index}.jpg")
+
+    initialize_database(db_path)
+    events: list[tuple[int, int, str]] = []
+
+    with connect(db_path) as connection:
+        scan_root(
+            connection,
+            root=photo_dir,
+            recursive=True,
+            extensions=(".jpg",),
+            preview_dir=preview_dir,
+            files_total_hint=4,
+            progress_callback=lambda processed, total, phase: events.append((processed, total, phase)),
+        )
+
+    # While processed <= 4, hint=4 is kept; once processed > 4, mid-scan reports 0 (unknown) and final reports 6.
+    assert (4, 4, "scanning") in events
+    assert (5, 0, "scanning") in events
+    assert events[-1] == (6, 6, "scanning")
+
+
+
 def test_review_listing_filters_by_query_with_unicode_casefold(tmp_path: Path) -> None:
     db_path = tmp_path / "data" / "shotsieve.db"
     preview_dir = tmp_path / "previews"
