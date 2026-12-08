@@ -354,7 +354,7 @@ class TestWebRoutesJobsIntegration:
         assert "supports_technical_only" not in payload
         assert payload["default_scoring_mode"] == payload["learned"]["default_model"]
         assert payload["default_preview_mode"] == "auto"
-        assert payload["default_max_decode_megapixels"] == 64
+        assert payload["default_max_decode_megapixels"] == 200
         assert payload["min_max_decode_megapixels"] == 1
         assert payload["max_max_decode_megapixels"] == 256
         assert payload["preview_modes"] == ["fast", "auto", "high-quality"]

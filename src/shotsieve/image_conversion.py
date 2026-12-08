@@ -24,9 +24,9 @@ IMAGE_CONVERSION_VERSION = "rgba-white-matte-v1"
 # A source image is decoded before Pillow can resize it.  Existing generated
 # previews are already bounded and are selected before a source decode, so
 # this only applies to exceptional fallback inputs.  The UI exposes this as
-# an adjustable megapixel setting; 64 MP covers current 48/50 MP phone
-# captures while remaining a reasonable default for machines with modest RAM.
-DEFAULT_MAX_DECODE_PIXELS = 64_000_000
+# an adjustable megapixel setting; 200 MP covers modern 64/108/200 MP phones
+# and 100 MP medium-format cameras while still capping runaway decodes.
+DEFAULT_MAX_DECODE_PIXELS = 200_000_000
 MIN_MAX_DECODE_PIXELS = 1_000_000
 MAX_MAX_DECODE_PIXELS = 256_000_000
 

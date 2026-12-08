@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.5.5] - 2026-12-08
+
+### Changed
+
+- Increased the default safe source decode budget from `64` MP (`64,000,000`
+  pixels) to `200` MP (`200,000,000` pixels) so modern 64/108/200 MP smartphone
+  originals and high-resolution camera captures score and generate previews
+  without hitting the default decode limit (while preserving the adjustable
+  `1`–`256` MP setting and automatically upgrading uncustomized `64` MP browser
+  UI defaults).
+
 ## [0.5.4] - 2026-12-02
 
 ### Fixed

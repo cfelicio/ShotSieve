@@ -131,7 +131,8 @@
 
       const maxDecodeMegapixels = document.getElementById("max-decode-megapixels");
       if (maxDecodeMegapixels) {
-        maxDecodeMegapixels.value = String(state.options?.default_max_decode_megapixels || 64);
+        maxDecodeMegapixels.value = String(state.options?.default_max_decode_megapixels || 200);
+        maxDecodeMegapixels.dataset.customized = "false";
       }
 
       const modelSelect = document.getElementById("model-select");
@@ -570,6 +571,9 @@
         const el = document.getElementById(id);
         if (el) {
           el.addEventListener("change", () => {
+            if (id === "max-decode-megapixels") {
+              el.dataset.customized = "true";
+            }
             saveUiState();
           });
         }

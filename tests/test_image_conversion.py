@@ -47,9 +47,11 @@ def test_rgba_and_palette_transparency_are_composited_on_the_same_white_matte() 
     assert palette_converted.getpixel((1, 0)) == expected[1]
 
 
-def test_decode_budget_defaults_to_64_megapixels_and_can_be_lowered_per_call() -> None:
-    assert DEFAULT_MAX_DECODE_PIXELS == 64_000_000
+def test_decode_budget_defaults_to_200_megapixels_and_can_be_lowered_per_call() -> None:
+    assert DEFAULT_MAX_DECODE_PIXELS == 200_000_000
     enforce_decode_budget(Path("phone.jpg"), 6_048, 8_064)
+    enforce_decode_budget(Path("phone_64mp.jpg"), 9_248, 6_936)
+    enforce_decode_budget(Path("phone_200mp.jpg"), 16_320, 12_240)
 
     with pytest.raises(ImageDecodeLimitError, match="safe decode budget"):
         enforce_decode_budget(Path("phone.jpg"), 6_048, 8_064, max_pixels=40_000_000)

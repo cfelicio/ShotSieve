@@ -446,7 +446,14 @@
       deviceSelect.value = previousDevice || persisted.device || "auto";
 
       document.getElementById("extensions-input").value = persisted.extensions || options.default_extensions.join(",");
-      document.getElementById("max-decode-megapixels").value = persisted.maxDecodeMegapixels || String(options.default_max_decode_megapixels || 64);
+      const defaultMaxDecodeMp = String(options.default_max_decode_megapixels || 200);
+      const maxDecodeInput = document.getElementById("max-decode-megapixels");
+      const hasCustomMaxDecode = Boolean(persisted.maxDecodeMegapixelsCustom);
+      const persistedMaxDecode = persisted.maxDecodeMegapixels;
+      maxDecodeInput.value = (persistedMaxDecode && (hasCustomMaxDecode || persistedMaxDecode !== "64"))
+        ? persistedMaxDecode
+        : defaultMaxDecodeMp;
+      maxDecodeInput.dataset.customized = hasCustomMaxDecode ? "true" : "false";
       document.getElementById("recursive-toggle").checked = persisted.recursive ?? true;
       const groupPairsToggle = document.getElementById("group-pairs-toggle");
       if (groupPairsToggle) {

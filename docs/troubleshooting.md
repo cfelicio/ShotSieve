@@ -130,7 +130,7 @@ The default extension set and RAW expansion are defined in
 unavailable or unmounted root is empty. Enumeration failures are reported as
 errors.
 
-For very large images, lower the source decode budget; the default is 64
+For very large images, adjust the source decode budget; the default is 200
 megapixels and the accepted range is 1 through 256. Review
 `/api/analysis-diagnostics` or the Settings diagnostics before changing
 database state.

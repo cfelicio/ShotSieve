@@ -61,9 +61,9 @@ def test_route_shape_helpers_normalize_scan_compare_and_selection_payloads(tmp_p
     assert route_module._scan_request_offset(scan_request) == 2
     assert route_module._scan_request_total_hint(scan_request) == 7
     assert scan_request["preview_mode"] == "high-quality"
-    assert scan_request["max_decode_pixels"] == 64_000_000
+    assert scan_request["max_decode_pixels"] == 200_000_000
     assert route_module._compare_request_models(compare_request) == ["topiq_nr", "clipiqa"]
-    assert compare_request["max_decode_pixels"] == 64_000_000
+    assert compare_request["max_decode_pixels"] == 200_000_000
     assert route_module._selection_excluded_ids({"exclude_file_ids": [1, 2]}) == {1, 2}
 
 
