@@ -87,6 +87,10 @@ For a source or editable install:
 python -m pip install -e .
 python -m pip install -e ".[learned-iqa,format-loaders]"
 shotsieve-desktop
+
+# For externally managed OS'es (eg. Debian; Ubuntu) prefix pip command with:
+python -m venv venv
+source venv/bin/activate
 ```
 
 The first command is enough for cataloging and Review. The optional extras add
