@@ -297,7 +297,11 @@ def test_fetch_manifest_raises_friendly_error_for_non_default_manifest(monkeypat
         url = request.full_url if hasattr(request, "full_url") else str(request)
         raise _not_found_http_error(url)
 
-    monkeypatch.setattr(bootstrap_module.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(
+        bootstrap_module.urllib.request,
+        "build_opener",
+        lambda *_handlers: types.SimpleNamespace(open=fake_urlopen),
+    )
 
     with pytest.raises(SystemExit, match="Failed to load bootstrap manifest"):
         bootstrap_module.fetch_manifest("https://example.invalid/bootstrap-manifest.json")
@@ -310,7 +314,11 @@ def test_fetch_manifest_rejects_unverified_static_fallback_when_default_manifest
         url = request.full_url if hasattr(request, "full_url") else str(request)
         raise urllib.error.URLError(f"offline: {url}")
 
-    monkeypatch.setattr(bootstrap_module.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(
+        bootstrap_module.urllib.request,
+        "build_opener",
+        lambda *_handlers: types.SimpleNamespace(open=fake_urlopen),
+    )
 
     with pytest.raises(SystemExit, match="checksummed release manifest.*valid release manifest.*manual package"):
         bootstrap_module.fetch_manifest(bootstrap_module.DEFAULT_MANIFEST_URL)
@@ -660,6 +668,93 @@ def test_latest_release_api_fallback_ignores_non_https_asset_urls(monkeypatch: p
         status_code=404,
     )
     assert result is None
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://github.com/example/repo", True),
+        ("https://api.github.com/repos/example/repo", True),
+        ("https://objects.githubusercontent.com/file.zip", True),
+        ("HTTPS://GITHUB.COM:443/example/repo", True),
+        ("http://github.com/example/repo", False),
+        ("https://github.com:8443/example/repo", False),
+        ("https://github.com@evil.example/payload", False),
+        ("https://user:pass@github.com/example/repo", False),
+        ("https://github.com.evil.example/payload", False),
+        ("https://evil.example/payload", False),
+        ("https://github.com:badport/example/repo", False),
+    ],
+)
+def test_is_github_token_url_enforces_https_host_port_and_no_userinfo(url: str, expected: bool) -> None:
+    assert bootstrap_module._is_github_token_url(url) is expected
+
+
+def test_open_url_attaches_bearer_token_only_for_allowlisted_github_https(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SHOTSIEVE_GITHUB_TOKEN", "secret-token")
+    captured: list[Any] = []
+
+    def fake_open(request, timeout: int):
+        captured.append(request)
+        return io.BytesIO(b"ok")
+
+    monkeypatch.setattr(
+        bootstrap_module.urllib.request,
+        "build_opener",
+        lambda *handlers: types.SimpleNamespace(open=fake_open, handlers=handlers),
+    )
+
+    bootstrap_module.open_url("https://github.com/example/repo/releases/latest/download/bootstrap-manifest.json")
+    bootstrap_module.open_url("http://github.com/example/repo/releases/latest/download/bootstrap-manifest.json")
+    bootstrap_module.open_url("https://github.com:8443/example/repo")
+    bootstrap_module.open_url("https://evil.example/payload")
+
+    assert captured[0].get_header("Authorization") == "Bearer secret-token"
+    assert captured[1].get_header("Authorization") is None
+    assert captured[2].get_header("Authorization") is None
+    assert captured[3].get_header("Authorization") is None
+
+
+def test_safe_github_redirect_handler_strips_auth_and_blocks_downgrade() -> None:
+    import urllib.request
+
+    handler = bootstrap_module._SafeGitHubRedirectHandler()
+    request = urllib.request.Request(
+        "https://github.com/example/repo/releases/latest",
+        headers={"Authorization": "Bearer secret-token", "User-Agent": "ShotSieve-Bootstrap/0.1"},
+    )
+
+    same_allowlist = handler.redirect_request(
+        request,
+        None,
+        302,
+        "Found",
+        Message(),
+        "https://objects.githubusercontent.com/asset.zip",
+    )
+    assert same_allowlist is not None
+    assert same_allowlist.get_header("Authorization") == "Bearer secret-token"
+
+    cross_origin = handler.redirect_request(
+        request,
+        None,
+        302,
+        "Found",
+        Message(),
+        "https://evil.example/payload",
+    )
+    assert cross_origin is not None
+    assert cross_origin.get_header("Authorization") is None
+
+    with pytest.raises(urllib.error.HTTPError, match="non-HTTPS"):
+        handler.redirect_request(
+            request,
+            None,
+            302,
+            "Found",
+            Message(),
+            "http://github.com/downgrade",
+        )
 
 
 def test_download_archive_cleans_partial_file_and_uses_local_fallback_on_incomplete_read(

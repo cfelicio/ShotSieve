@@ -469,18 +469,60 @@ def github_token() -> str | None:
     return token or None
 
 
+_GITHUB_TOKEN_HOSTS = frozenset({
+    "github.com",
+    "api.github.com",
+    "objects.githubusercontent.com",
+})
+
+
+def _is_github_token_url(url: str) -> bool:
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme.casefold() != "https":
+        return False
+    if parsed.username is not None or parsed.password is not None:
+        return False
+    hostname = (parsed.hostname or "").casefold()
+    if hostname not in _GITHUB_TOKEN_HOSTS:
+        return False
+    try:
+        port = parsed.port
+    except ValueError:
+        return False
+    return port in {None, 443}
+
+
+class _SafeGitHubRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        parsed_new = urllib.parse.urlparse(newurl)
+        if parsed_new.scheme.casefold() != "https":
+            raise urllib.error.HTTPError(
+                newurl,
+                code,
+                f"Refusing redirect to non-HTTPS URL scheme '{parsed_new.scheme}'",
+                headers,
+                fp,
+            )
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected is None:
+            return None
+        if not _is_github_token_url(redirected.full_url):
+            redirected.remove_header("Authorization")
+        return redirected
+
+
 def open_url(url: str):
     headers = {
         "User-Agent": "ShotSieve-Bootstrap/0.1",
     }
 
-    parsed = urllib.parse.urlparse(url)
     token = github_token()
-    if token and parsed.netloc in {"github.com", "api.github.com", "objects.githubusercontent.com"}:
+    if token and _is_github_token_url(url):
         headers["Authorization"] = f"Bearer {token}"
 
     request = urllib.request.Request(url, headers=headers)
-    return urllib.request.urlopen(request, timeout=DEFAULT_DOWNLOAD_TIMEOUT_SECONDS)
+    opener = urllib.request.build_opener(_SafeGitHubRedirectHandler())
+    return opener.open(request, timeout=DEFAULT_DOWNLOAD_TIMEOUT_SECONDS)
 
 
 def _try_manifest_from_latest_release_api(manifest_url: str, *, status_code: int) -> dict[str, Any] | None:
