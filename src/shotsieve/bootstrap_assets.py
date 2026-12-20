@@ -196,8 +196,10 @@ def parse_runtime_asset(entry: dict[str, Any]) -> RuntimeAsset:
             part_url = part.get("url")
             if not isinstance(part_name, str) or not part_name.strip() or Path(part_name).name != part_name:
                 raise SystemExit(f"Bootstrap manifest entry for '{entry.get('id')}' has an invalid split part name")
-            if not isinstance(part_url, str) or not part_url.strip():
-                raise SystemExit(f"Bootstrap manifest entry for '{entry.get('id')}' has an invalid split part URL")
+            part_url = _require_https_url(
+                part_url,
+                label=f"Bootstrap manifest entry for '{entry.get('id')}' split part URL",
+            )
             parts.append(
                 RuntimeAssetPart(
                     archive_name=part_name,
@@ -207,8 +209,11 @@ def parse_runtime_asset(entry: dict[str, Any]) -> RuntimeAsset:
             )
 
     raw_url = entry.get("url")
-    if raw_url is not None and (not isinstance(raw_url, str) or not raw_url.strip()):
-        raise SystemExit(f"Bootstrap manifest entry for '{entry.get('id')}' has an invalid URL")
+    if raw_url is not None:
+        raw_url = _require_https_url(
+            raw_url,
+            label=f"Bootstrap manifest entry for '{entry.get('id')}' URL",
+        )
     if raw_url is None and not parts:
         raise SystemExit(f"Bootstrap manifest entry for '{entry.get('id')}' is missing keys: url")
 
@@ -403,15 +408,42 @@ def find_local_runtime_archive(archive_name: str) -> Path | None:
     return None
 
 
+def _require_https_url(raw_url: object, *, label: str) -> str:
+    if not isinstance(raw_url, str) or not raw_url.strip():
+        raise SystemExit(f"{label} is invalid")
+    parsed = urllib.parse.urlparse(raw_url)
+    if parsed.scheme.casefold() != "https" or not parsed.netloc:
+        raise SystemExit(f"{label} must use an 'https://' URL")
+    return raw_url
+
+
 def _normalize_manifest_location(raw_location: str) -> str:
     parsed = urllib.parse.urlparse(raw_location)
-    if parsed.scheme == "http":
+    scheme = parsed.scheme.casefold()
+    if scheme == "http":
         raise SystemExit(
             f"Insecure 'http://' bootstrap manifest URL is not permitted: {raw_location}. "
             "Use 'https://' or a local 'file://' path."
         )
-    if parsed.scheme in {"https", "file"}:
+    if scheme == "https":
+        if not parsed.netloc:
+            raise SystemExit(f"Invalid 'https://' bootstrap manifest URL: {raw_location}.")
         return raw_location
+    if scheme == "file":
+        return raw_location
+
+    is_windows_drive = (
+        len(raw_location) >= 3
+        and raw_location[0].isascii()
+        and raw_location[0].isalpha()
+        and raw_location[1] == ":"
+        and raw_location[2] in {"\\", "/"}
+    )
+    if scheme and not is_windows_drive:
+        raise SystemExit(
+            f"Unsupported bootstrap manifest URL scheme '{scheme}': {raw_location}. "
+            "Use 'https://' or a local 'file://' path."
+        )
 
     path_candidate = Path(raw_location).expanduser().resolve()
     if path_candidate.exists():
@@ -487,6 +519,9 @@ def _try_manifest_from_latest_release_api(manifest_url: str, *, status_code: int
         asset_name = entry.get("name")
         browser_download_url = entry.get("browser_download_url")
         if isinstance(asset_name, str) and isinstance(browser_download_url, str):
+            parsed_download = urllib.parse.urlparse(browser_download_url)
+            if parsed_download.scheme.casefold() != "https" or not parsed_download.netloc:
+                continue
             download_url_by_name[asset_name] = browser_download_url
             digest_by_name[asset_name] = _github_release_asset_sha256(entry)
 

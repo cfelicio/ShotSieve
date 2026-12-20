@@ -563,11 +563,103 @@ def test_process_is_alive_and_sidecar_lock_reclaims_reaped_child_pid(tmp_path: P
     assert not lock_path.exists()
 
 
-def test_normalize_manifest_location_rejects_http_scheme() -> None:
-    with pytest.raises(SystemExit, match="Insecure 'http://'"):
-        bootstrap_module._normalize_manifest_location("http://example.com/bootstrap-manifest.json")
+@pytest.mark.parametrize(
+    ("raw_location", "error_match"),
+    [
+        ("http://example.com/bootstrap-manifest.json", "Insecure 'http://'"),
+        ("HTTP://example.com/bootstrap-manifest.json", "Insecure 'http://'"),
+        ("https://", "Invalid 'https://'"),
+        ("ftp://example.com/bootstrap-manifest.json", "Unsupported bootstrap manifest URL scheme 'ftp'"),
+        ("ftps://example.com/bootstrap-manifest.json", "Unsupported bootstrap manifest URL scheme 'ftps'"),
+        ("data:application/json,{}", "Unsupported bootstrap manifest URL scheme 'data'"),
+        ("javascript:alert(1)", "Unsupported bootstrap manifest URL scheme 'javascript'"),
+    ],
+)
+def test_normalize_manifest_location_rejects_unsupported_schemes(raw_location: str, error_match: str) -> None:
+    with pytest.raises(SystemExit, match=error_match):
+        bootstrap_module._normalize_manifest_location(raw_location)
+
+
+def test_normalize_manifest_location_accepts_https_file_and_local_paths(tmp_path: Path) -> None:
     assert bootstrap_module._normalize_manifest_location("https://example.com/m.json") == "https://example.com/m.json"
     assert bootstrap_module._normalize_manifest_location("file:///tmp/m.json") == "file:///tmp/m.json"
+    local_manifest = tmp_path / "bootstrap-manifest.json"
+    local_manifest.write_text("{}", encoding="utf-8")
+    assert bootstrap_module._normalize_manifest_location(str(local_manifest)) == local_manifest.resolve().as_uri()
+    missing_windows_path = r"C:\nonexistent-shotsieve\bootstrap-manifest.json"
+    assert bootstrap_module._normalize_manifest_location(missing_windows_path) == missing_windows_path
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "http://example.com/runtime.zip",
+        "file:///tmp/runtime.zip",
+        "ftp://example.com/runtime.zip",
+        "data:application/octet-stream,abc",
+        "https://",
+    ],
+)
+def test_parse_runtime_asset_rejects_non_https_urls(bad_url: str) -> None:
+    base_entry = {
+        "id": "windows-cpu",
+        "platform": "windows",
+        "runtime": "cpu",
+        "archive_name": "runtime.zip",
+        "executable_name": "ShotSieve-CPU.exe",
+        "variant_folder_name": "ShotSieve-windows-cpu",
+        "sha256": "a" * 64,
+    }
+    with pytest.raises(SystemExit, match="must use an 'https://' URL"):
+        bootstrap_module.parse_runtime_asset({**base_entry, "url": bad_url})
+    with pytest.raises(SystemExit, match="must use an 'https://' URL"):
+        bootstrap_module.parse_runtime_asset(
+            {
+                **base_entry,
+                "parts": [
+                    {
+                        "archive_name": "runtime.zip.001",
+                        "url": bad_url,
+                        "sha256": "b" * 64,
+                    }
+                ],
+            }
+        )
+
+
+def test_latest_release_api_fallback_ignores_non_https_asset_urls(monkeypatch: pytest.MonkeyPatch) -> None:
+    import io
+    import json
+
+    class _JsonResponse:
+        def __init__(self, payload: dict[str, object]) -> None:
+            self._buf = io.BytesIO(json.dumps(payload).encode("utf-8"))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self) -> bytes:
+            return self._buf.read()
+
+    release_payload = {
+        "tag_name": "v9.9.9",
+        "assets": [
+            {
+                "name": "ShotSieve-windows-cpu-x64.zip",
+                "browser_download_url": "http://github.com/example/ShotSieve/releases/download/v9.9.9/ShotSieve-windows-cpu-x64.zip",
+                "digest": "sha256:" + "a" * 64,
+            }
+        ],
+    }
+    monkeypatch.setattr(bootstrap_module, "open_url", lambda _url: _JsonResponse(release_payload))
+    result = bootstrap_module._try_manifest_from_latest_release_api(
+        "https://github.com/example/ShotSieve/releases/latest/download/bootstrap-manifest.json",
+        status_code=404,
+    )
+    assert result is None
 
 
 def test_download_archive_cleans_partial_file_and_uses_local_fallback_on_incomplete_read(
