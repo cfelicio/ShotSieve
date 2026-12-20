@@ -1181,14 +1181,6 @@ def utc_now() -> str:
     return datetime.now(UTC).isoformat()
 
 
-def is_within_dir(path: Path, candidate_dir: Path) -> bool:
-    try:
-        path.relative_to(candidate_dir)
-        return True
-    except ValueError:
-        return False
-
-
 def _is_within_claimed_preview_root(path: Path, claimed_preview_roots: set[Path]) -> bool:
     for parent in path.parents:
         if parent in claimed_preview_roots:

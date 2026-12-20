@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import cast
 from uuid import uuid4
 
 
@@ -15,12 +14,6 @@ def _coerce_timestamp(value: object, *, default: float = 0.0) -> float:
     if isinstance(value, (int, float)):
         return float(value)
     return default
-
-
-def _summary_payload_or_none(value: object) -> dict[str, object] | None:
-    if not isinstance(value, dict):
-        return None
-    return cast(dict[str, object], value)
 
 
 class JobRegistry:
@@ -197,22 +190,6 @@ class JobRegistry:
         if snapshot.get("error"):
             payload["error"] = snapshot["error"]
         return payload
-
-    def pop_result(self, job_id: str) -> dict[str, object] | None:
-        """Return the summary for a completed job and remove it from the registry.
-
-        Returns ``None`` if the job is not found or not yet completed.
-
-        This helper is intended for explicit acknowledgement/cleanup flows; the
-        web result endpoints keep completed summaries retryable until eviction.
-        """
-        with self._lock:
-            record = self._jobs.get(job_id)
-            if record is None or record.get("status") != "completed":
-                return None
-            summary = _summary_payload_or_none(record.get("summary"))
-            self._jobs.pop(job_id, None)
-        return summary
 
     # ------------------------------------------------------------------
     # Internal helpers

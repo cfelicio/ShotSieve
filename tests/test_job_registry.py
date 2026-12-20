@@ -20,20 +20,6 @@ def test_status_tolerates_invalid_timestamp_values() -> None:
     assert payload["elapsed_seconds"] >= 0.0
 
 
-
-def test_pop_result_rejects_non_dict_summary_payloads() -> None:
-    registry = JobRegistry(max_jobs=10)
-    job_id = registry.create(initial_progress={"files_processed": 0})
-
-    with registry._lock:
-        registry._jobs[job_id]["status"] = "completed"
-        registry._jobs[job_id]["summary"] = object()
-
-    result = registry.pop_result(job_id)
-
-    assert result is None
-
-
 def test_failed_job_retains_operation_summary_for_status_polling() -> None:
     registry = JobRegistry(max_jobs=10)
     job_id = registry.create(initial_progress={"files_processed": 1})

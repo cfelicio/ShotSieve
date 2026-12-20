@@ -18,7 +18,6 @@ RAW_CAMERA_EXTENSIONS = frozenset({
 HEIF_EXTENSIONS = frozenset({".heic", ".heif", ".hif"})
 RENDERED_COMPANION_EXTENSIONS = frozenset({".jpg", ".jpeg"}) | HEIF_EXTENSIONS
 DEFAULT_GROUP_PAIRS = True
-APP_METADATA_GROUP_PAIRS_KEY = "group_pairs"
 DEFAULT_PAIR_EXPORT_MODE = "both"
 PAIR_EXPORT_MODES = ("both", "raw_only", "rendered_only")
 PIL_PREVIEWABLE_EXTENSIONS = frozenset({".jpeg", ".jpg", ".png", ".tif", ".tiff"})

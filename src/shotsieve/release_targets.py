@@ -165,10 +165,6 @@ def runtime_pack_release_targets() -> tuple[ReleaseTarget, ...]:
     )
 
 
-def tier1_release_targets() -> tuple[ReleaseTarget, ...]:
-    return runtime_pack_release_targets()
-
-
 def all_release_targets() -> tuple[ReleaseTarget, ...]:
     return runtime_pack_release_targets()
 

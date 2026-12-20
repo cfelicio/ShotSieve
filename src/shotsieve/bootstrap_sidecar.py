@@ -567,14 +567,6 @@ def runtime_bundle_contains_torch(install_dir: Path) -> bool:
     return False
 
 
-def _torch_install_index_args(runtime: str) -> list[str]:
-    return list(torch_install_plan(runtime=runtime).index_args)
-
-
-def _torch_packages_for_runtime(runtime: str) -> tuple[str, ...]:
-    return torch_install_plan(runtime=runtime).packages
-
-
 def _patch_distlib_finder_for_frozen() -> None:
     if not getattr(sys, "frozen", False):
         return

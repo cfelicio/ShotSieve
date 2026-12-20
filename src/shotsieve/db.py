@@ -269,25 +269,6 @@ def candidate_companion_path_keys(file_path: Path) -> list[str]:
     return candidates
 
 
-def link_file_pair(
-    connection: sqlite3.Connection,
-    primary_file_id: int,
-    companion_file_id: int,
-    *,
-    pair_type: str = "raw_pair",
-) -> None:
-    """Link a primary rendered file (JPEG/HEIF) with its companion RAW file."""
-    now_text = datetime.now(timezone.utc).isoformat()
-    connection.execute(
-        """
-        INSERT INTO file_pairs(primary_file_id, companion_file_id, pair_type, created_time)
-        VALUES(?, ?, ?, ?)
-        ON CONFLICT(primary_file_id, companion_file_id) DO NOTHING
-        """,
-        (primary_file_id, companion_file_id, pair_type, now_text),
-    )
-
-
 def get_all_paired_file_ids(
     connection: sqlite3.Connection,
     file_ids: Sequence[int],
