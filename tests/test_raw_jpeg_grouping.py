@@ -493,4 +493,113 @@ def test_multi_raw_companions_no_duplicate_review_rows_and_raw_only_exports_all(
         connection.close()
 
 
+def test_get_all_paired_file_ids_preserves_order_over_500_ids(tmp_path: Path) -> None:
+    db_path = tmp_path / "catalog.db"
+    initialize_database(db_path)
+
+    connection = connect(db_path)
+    try:
+        rows = [
+            (f"/photos/img_{idx:04d}.jpg", f"img_{idx:04d}.jpg", "jpg", 10, 1000.0, 10, 10, "ready")
+            for idx in range(1, 611)
+        ]
+        connection.executemany(
+            "INSERT INTO files(path, path_key, format, size_bytes, modified_time, width, height, scan_status) "
+            "VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+            rows,
+        )
+        # Link id 1 -> 605, id 500 -> 602, id 609 -> 608 (so 609 is a primary discovered from companion 608)
+        connection.executemany(
+            "INSERT INTO file_pairs(primary_file_id, companion_file_id, pair_type, created_time) "
+            "VALUES(?, ?, 'raw_pair', '2026-01-01T00:00:00Z')",
+            [(1, 605), (500, 602), (609, 608)],
+        )
+        connection.commit()
+
+        input_ids = list(range(600, 0, -1))
+        input_ids.append(608)
+        input_ids.append(500)  # duplicate to verify dedup
+        paired = get_all_paired_file_ids(connection, input_ids)
+    finally:
+        connection.close()
+
+    expected_inputs = list(range(600, 0, -1)) + [608]
+    assert paired[: len(expected_inputs)] == expected_inputs
+    assert paired[len(expected_inputs) :] == [602, 605, 609]
+
+
+def test_export_pair_modes_batch_file_pairs_queries_and_preserve_order(tmp_path: Path) -> None:
+    db_path = tmp_path / "catalog.db"
+    initialize_database(db_path)
+    photo_dir = tmp_path / "photos"
+    photo_dir.mkdir()
+    dest_raw = tmp_path / "dest_raw"
+    dest_raw.mkdir()
+    dest_rendered = tmp_path / "dest_rendered"
+    dest_rendered.mkdir()
+
+    connection = connect(db_path)
+    primary_ids: list[int] = []
+    raw_ids: list[int] = []
+    try:
+        for idx in range(25):
+            jpg = photo_dir / f"IMG_{idx:03d}.jpg"
+            raw = photo_dir / f"IMG_{idx:03d}.arw"
+            jpg.write_bytes(b"JPG")
+            raw.write_bytes(b"RAW")
+            pid = int(
+                connection.execute(
+                    "INSERT INTO files(path, path_key, format, size_bytes, modified_time, width, height, scan_status) "
+                    "VALUES(?, ?, 'jpg', 3, 1000.0, 10, 10, 'ready')",
+                    (str(jpg), normalize_resolved_path(jpg)),
+                ).lastrowid
+            )
+            rid = int(
+                connection.execute(
+                    "INSERT INTO files(path, path_key, format, size_bytes, modified_time, width, height, scan_status) "
+                    "VALUES(?, ?, 'arw', 3, 1000.0, 10, 10, 'ready')",
+                    (str(raw), normalize_resolved_path(raw)),
+                ).lastrowid
+            )
+            connection.execute(
+                "INSERT INTO file_pairs(primary_file_id, companion_file_id, pair_type, created_time) "
+                "VALUES(?, ?, 'raw_pair', '2026-01-01T00:00:00Z')",
+                (pid, rid),
+            )
+            primary_ids.append(pid)
+            raw_ids.append(rid)
+        connection.commit()
+
+        traced_raw: list[str] = []
+        connection.set_trace_callback(traced_raw.append)
+        raw_summary = export_files(
+            connection,
+            file_ids=list(reversed(primary_ids)) + [primary_ids[-1]],
+            destination=dest_raw,
+            mode="copy",
+            pair_mode="raw_only",
+        )
+        connection.set_trace_callback(None)
+        assert raw_summary.copied == 25
+        assert [item.file_id for item in raw_summary.items] == list(reversed(raw_ids))
+        assert len([stmt for stmt in traced_raw if "file_pairs" in stmt]) == 1
+
+        traced_rendered: list[str] = []
+        connection.set_trace_callback(traced_rendered.append)
+        rendered_summary = export_files(
+            connection,
+            file_ids=list(reversed(raw_ids)) + [raw_ids[-1]],
+            destination=dest_rendered,
+            mode="copy",
+            pair_mode="rendered_only",
+        )
+        connection.set_trace_callback(None)
+        assert rendered_summary.copied == 25
+        assert [item.file_id for item in rendered_summary.items] == list(reversed(primary_ids))
+        assert len([stmt for stmt in traced_rendered if "file_pairs" in stmt]) == 1
+    finally:
+        connection.close()
+
+
+
 

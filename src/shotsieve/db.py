@@ -318,7 +318,8 @@ def get_all_paired_file_ids(
         for row in rows_prim:
             all_ids.add(int(row["paired_id"]))
 
-    return sorted(all_ids, key=lambda fid: (fid not in input_ids, input_ids.index(fid) if fid in input_ids else fid))
+    position_by_id = {fid: idx for idx, fid in enumerate(input_ids)}
+    return sorted(all_ids, key=lambda fid: (0, position_by_id[fid]) if fid in position_by_id else (1, fid))
 
 
 def reconcile_catalog_pairs(

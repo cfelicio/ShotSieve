@@ -150,28 +150,49 @@ def export_files(
     if pair_mode == "both":
         target_unique_ids = get_all_paired_file_ids(connection, unique_ids)
     elif pair_mode == "raw_only":
+        companions_by_primary: dict[int, list[int]] = {}
+        for id_batch in iter_sqlite_id_batches(connection, unique_ids):
+            placeholders = ",".join("?" for _ in id_batch)
+            companion_rows = connection.execute(
+                f"""
+                SELECT primary_file_id, companion_file_id
+                  FROM file_pairs
+                 WHERE primary_file_id IN ({placeholders})
+                 ORDER BY primary_file_id ASC, companion_file_id ASC
+                """,
+                id_batch,
+            ).fetchall()
+            for pair_row in companion_rows:
+                companions_by_primary.setdefault(int(pair_row["primary_file_id"]), []).append(
+                    int(pair_row["companion_file_id"])
+                )
         target_unique_ids = []
         for fid in unique_ids:
-            companion_rows = connection.execute(
-                "SELECT companion_file_id FROM file_pairs WHERE primary_file_id = ? ORDER BY companion_file_id ASC",
-                (fid,),
-            ).fetchall()
-            if companion_rows:
-                target_unique_ids.extend(int(row["companion_file_id"]) for row in companion_rows)
+            companions = companions_by_primary.get(fid)
+            if companions:
+                target_unique_ids.extend(companions)
             else:
                 target_unique_ids.append(fid)
         target_unique_ids = list(dict.fromkeys(target_unique_ids))
     elif pair_mode == "rendered_only":
-        target_unique_ids = []
-        for fid in unique_ids:
-            primary_row = connection.execute(
-                "SELECT primary_file_id FROM file_pairs WHERE companion_file_id = ?",
-                (fid,),
-            ).fetchone()
-            if primary_row is not None:
-                target_unique_ids.append(int(primary_row["primary_file_id"]))
-            else:
-                target_unique_ids.append(fid)
+        primary_by_companion: dict[int, int] = {}
+        for id_batch in iter_sqlite_id_batches(connection, unique_ids):
+            placeholders = ",".join("?" for _ in id_batch)
+            primary_rows = connection.execute(
+                f"""
+                SELECT companion_file_id, primary_file_id
+                  FROM file_pairs
+                 WHERE companion_file_id IN ({placeholders})
+                 ORDER BY companion_file_id ASC, primary_file_id ASC
+                """,
+                id_batch,
+            ).fetchall()
+            for pair_row in primary_rows:
+                primary_by_companion.setdefault(
+                    int(pair_row["companion_file_id"]),
+                    int(pair_row["primary_file_id"]),
+                )
+        target_unique_ids = [primary_by_companion.get(fid, fid) for fid in unique_ids]
         target_unique_ids = list(dict.fromkeys(target_unique_ids))
     else:
         target_unique_ids = unique_ids
