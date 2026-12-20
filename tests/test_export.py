@@ -735,3 +735,82 @@ class TestMovePreviewCleanup:
         assert summary["safe_retry_ids"] == [ids_by_name["beta.jpg"]]
         assert (dest / "alpha.jpg").exists()
 
+    @pytest.mark.parametrize("cancel_via", ["cancel_check", "progress_callback"])
+    def test_cancelled_pair_move_unlinks_diverged_pair_so_delete_preserves_moved_file(
+        self, tmp_path: Path, cancel_via: str
+    ):
+        from shotsieve.db import normalize_resolved_path, reconcile_catalog_pairs
+
+        db_path = tmp_path / "data" / "shotsieve.db"
+        photo_dir = tmp_path / "photos"
+        photo_dir.mkdir()
+        dest = tmp_path / "export"
+        dest.mkdir()
+        initialize_database(db_path)
+
+        jpg_path = photo_dir / "IMG_1001.JPG"
+        raw_path = photo_dir / "IMG_1001.CR3"
+        create_image(jpg_path)
+        raw_path.write_bytes(b"fake raw bytes")
+
+        with database(db_path) as connection:
+            jpg_id = connection.execute(
+                "INSERT INTO files(path, path_key, format, size_bytes, modified_time, width, height, scan_status) "
+                "VALUES(?, ?, 'jpeg', ?, 1700000000.0, 120, 80, 'new')",
+                (str(jpg_path), normalize_resolved_path(jpg_path), jpg_path.stat().st_size),
+            ).lastrowid
+            raw_id = connection.execute(
+                "INSERT INTO files(path, path_key, format, size_bytes, modified_time, width, height, scan_status) "
+                "VALUES(?, ?, 'cr3', ?, 1700000000.0, 120, 80, 'new')",
+                (str(raw_path), normalize_resolved_path(raw_path), raw_path.stat().st_size),
+            ).lastrowid
+            connection.execute(
+                "INSERT INTO scan_runs(started_time, completed_time, root_path, status) "
+                "VALUES('2026-01-01T00:00:00Z', '2026-01-01T00:01:00Z', ?, 'completed')",
+                (str(photo_dir),),
+            )
+            connection.commit()
+            reconcile_catalog_pairs(connection)
+            connection.commit()
+            assert connection.execute("SELECT COUNT(*) FROM file_pairs").fetchone()[0] == 1
+
+            calls = 0
+
+            def cancel_after_first() -> None:
+                nonlocal calls
+                calls += 1
+                if calls > 1:
+                    raise InterruptedError("cancelled mid-pair")
+
+            def progress_cancel_after_first(processed: int, _total: int) -> None:
+                if processed == 1:
+                    raise InterruptedError("cancelled mid-pair")
+
+            with pytest.raises(InterruptedError) as exc_info:
+                export_files(
+                    connection,
+                    file_ids=[jpg_id],
+                    destination=str(dest),
+                    mode="move",
+                    pair_mode="both",
+                    cancel_check=cancel_after_first if cancel_via == "cancel_check" else None,
+                    progress_callback=progress_cancel_after_first if cancel_via == "progress_callback" else None,
+                )
+
+            summary = exc_info.value.file_operation_summary
+            assert summary["outcome"] == "cancelled"
+            assert summary["completed_count"] == 1
+            assert summary["unprocessed_count"] == 1
+            assert summary["safe_retry_ids"] == [raw_id]
+            assert (dest / "IMG_1001.JPG").exists()
+            assert not jpg_path.exists()
+            assert raw_path.exists()
+            assert connection.execute("SELECT COUNT(*) FROM file_pairs").fetchone()[0] == 0
+
+            # Deleting the unmoved companion with group_pairs=True must leave the moved JPEG untouched.
+            delete_files(connection, file_ids=[raw_id], delete_from_disk=True, group_pairs=True)
+            assert not raw_path.exists()
+            assert (dest / "IMG_1001.JPG").exists()
+            assert connection.execute("SELECT 1 FROM files WHERE id = ?", (jpg_id,)).fetchone() is not None
+
+

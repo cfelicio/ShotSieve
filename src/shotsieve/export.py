@@ -203,6 +203,8 @@ def export_files(
             try:
                 cancel_check()
             except BaseException as exc:
+                if mode == "move" and not unlink_pairs and moved_ids:
+                    _unlink_diverged_pairs(connection, moved_ids)
                 _stop_with_unprocessed(
                     summary,
                     rows,
@@ -248,7 +250,20 @@ def export_files(
                     pass
                 raise outcome.error from outcome.error_cause
             raise outcome.error
-        _emit_progress(progress_callback, index, total_files, summary, rows, index, mode)
+        _emit_progress(
+            progress_callback,
+            index,
+            total_files,
+            summary,
+            rows,
+            index,
+            mode,
+            before_stop=(
+                (lambda: _unlink_diverged_pairs(connection, moved_ids))
+                if mode == "move" and not unlink_pairs and moved_ids
+                else None
+            ),
+        )
 
     if mode == "move" and not unlink_pairs and moved_ids:
         _unlink_diverged_pairs(connection, moved_ids)
@@ -774,12 +789,16 @@ def _emit_progress(
     rows,
     next_index: int,
     mode: str,
+    *,
+    before_stop: Callable[[], None] | None = None,
 ) -> None:
     if progress_callback is None:
         return
     try:
         progress_callback(processed, total)
     except BaseException as exc:
+        if before_stop is not None:
+            before_stop()
         _stop_with_unprocessed(
             summary,
             rows,
