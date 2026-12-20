@@ -39,7 +39,7 @@ to a LAN.
 | `/api/analysis-diagnostics` | Scan/analysis diagnostics; optional `root` and `limit` (default 100, max 500). |
 | `/api/files` and `/api/files/count` | Filtered catalog rows or only the count. Filters include root, review state, query, score, format, dimensions, megapixels, size, metadata, and `group_pairs` (boolean, defaults to 1). `/api/files` defaults to 60 rows and caps `limit` at 500. |
 | `/api/file?id=ID` | One catalog file detail. Includes `is_pair` and `companion` metadata. |
-| `/api/review/file-ids` | IDs for a marked selection (`approved`, `rejected`, or `none`); requires `marked` and supports root/selection pagination. |
+| `/api/review/file-ids` | IDs for a marked selection (`delete`, `export`, or `none`); requires `marked` and supports root/selection pagination. |
 | `/api/review/decisions.csv` | CSV export of decisions; requires `root` and `decision=approved`, `rejected`, or `both`. |
 | `/api/fs/roots` and `/api/fs/list` | Local filesystem browsing for existing roots/directories. |
 | `/api/media/preview` and `/api/media/source` | Preview/source bytes for a positive catalog `id`; paths are safety-checked. |
@@ -48,7 +48,7 @@ to a LAN.
 
 `/api/files` responses include `items`, `total`, and `selection_revision`.
 When RAW+JPEG/HEIF pairs are grouped, primary items include `is_pair: true` and
-`companion: { id, path, format, size_bytes }`. Selection-bearing routes use that
+`companion: { id, path, format, size_bytes, width, height }`. Selection-bearing routes use that
 revision to detect a catalog change before a bulk mutation.
 
 ## Write routes

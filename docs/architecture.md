@@ -31,8 +31,8 @@ remote or LAN service.
 | Runtime-pack bootstrap | `src/shotsieve/bootstrap.py`, `bootstrap_assets.py`, and `bootstrap_sidecar.py` |
 | HTTP server and route composition | `src/shotsieve/web.py` and `web_routes.py` |
 | Route families | `web_route_*.py` |
-| Catalog, migrations, and review state | `catalog.py`, `database.py`, and review modules |
-| Preview/cache ownership | `config.py`, `preview.py`, and cache modules |
+| Catalog, migrations, and review state | `src/shotsieve/schema.py`, `db.py`, `review.py`, `review_filters.py`, and `review_cache.py` |
+| Preview/cache ownership and file ops | `src/shotsieve/config.py`, `preview.py`, `scanner.py`, `scoring.py`, `review_cache.py`, and `export.py` |
 | Learned-IQA catalog and runtime | `learned_iqa_catalog.py`, `learned_iqa_runtime.py`, and `model_assets.py` |
 | Browser workflows | `src/shotsieve/static/*.js`; ownership and load order are in [frontend-workflows.md](frontend-workflows.md) |
 | Release target identity | `src/shotsieve/release_targets.py` |

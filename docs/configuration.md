@@ -100,7 +100,7 @@ and supported values are:
 - recursive scanning is enabled by default;
 - ignore rules are newline-separated patterns;
 - RAW preview mode is `fast`, `auto` (the default), or `high-quality`;
-- source decode is 64 megapixels by default and accepts 1 through 256
+- source decode is 200 megapixels by default and accepts 1 through 256
   megapixels;
 - device policy defaults to `auto`, with explicit `cpu`, `cuda`, `rocm`,
   `xpu`, or `mps` targets when the installed runtime supports them;
