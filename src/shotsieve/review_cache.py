@@ -4,8 +4,6 @@ import hashlib
 import json
 import os
 import stat
-import sys
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -29,7 +27,6 @@ from shotsieve.models import (
 )
 from shotsieve.preview import clear_preview_cache_dir, delete_managed_preview_file
 
-_PRUNE_MISSING_CACHE_BATCH_SIZE = 5000
 _MISSING_CACHE_TOKEN_VERSION = "missing-cache-v1"
 
 # Preserve the historical module-level compatibility export.
@@ -66,13 +63,6 @@ class _MissingCacheEntry:
 class _MissingCacheInspection:
     payload: dict[str, object]
     entries: list[_MissingCacheEntry]
-
-
-def _rattr(name: str, fallback: Any) -> Any:
-    mod = sys.modules.get("shotsieve.review")
-    if mod is not None and hasattr(mod, name):
-        return getattr(mod, name)
-    return fallback
 
 
 def normalize_file_ids(file_ids: Iterable[int]) -> list[int]:
@@ -205,64 +195,6 @@ def remove_files_from_cache(
         [(file_id,) for file_id in normalized_ids],
     )
     return len(normalized_ids)
-
-
-def prune_missing_cache_entries(connection, *, preview_cache_root: Path | None = None) -> int:
-    """Remove cached file entries whose source files no longer exist on disk.
-
-    THREAD-SAFETY NOTE: The ThreadPoolExecutor is used ONLY for filesystem
-    stat calls. All database operations must happen on the
-    calling thread. Do NOT add connection.execute() calls inside the executor
-    - SQLite connections are not safe to share across threads.
-    """
-    removed_count = 0
-    last_seen_id = 0
-
-    batch_size = _rattr("_PRUNE_MISSING_CACHE_BATCH_SIZE", _PRUNE_MISSING_CACHE_BATCH_SIZE)
-    executor_cls = _rattr("ThreadPoolExecutor", ThreadPoolExecutor)
-
-    def check_exists(row):
-        try:
-            Path(row["path"]).stat()
-        except FileNotFoundError:
-            return row
-        return None
-
-    with executor_cls(max_workers=16) as executor:
-        while True:
-            rows = connection.execute(
-                """
-                SELECT id, path, preview_path
-                FROM files
-                WHERE id > ?
-                ORDER BY id ASC
-                LIMIT ?
-                """,
-                (last_seen_id, batch_size),
-            ).fetchall()
-            if not rows:
-                break
-
-            last_seen_id = rows[-1]["id"]
-            missing_rows = list(filter(None, executor.map(check_exists, rows)))
-            if not missing_rows:
-                continue
-
-            for row in missing_rows:
-                delete_managed_preview_file(
-                    row["preview_path"],
-                    source_path=row["path"],
-                    preview_cache_root=preview_cache_root,
-                    suppress_errors=True,
-                )
-
-            connection.executemany(
-                "DELETE FROM files WHERE id = ?",
-                [(row["id"],) for row in missing_rows],
-            )
-            removed_count += len(missing_rows)
-
-    return removed_count
 
 
 def _check_missing_cleanup_root(root: Path) -> tuple[Path | None, str | None]:

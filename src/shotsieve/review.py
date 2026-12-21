@@ -3,7 +3,6 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Iterable
 
@@ -15,7 +14,6 @@ from shotsieve.db import (
 )
 from shotsieve.performance import log_duration, monotonic_seconds
 from shotsieve.review_cache import (
-    _PRUNE_MISSING_CACHE_BATCH_SIZE,
     _is_within_dir,
     _resolve_ready_preview_path,
     _resolve_source_path_within_roots,
@@ -26,7 +24,6 @@ from shotsieve.review_cache import (
     media_path_for_file,
     normalize_file_ids,
     preview_missing_cache_entries,
-    prune_missing_cache_entries,
     remove_files_from_cache,
 )
 from shotsieve.review_filters import (
@@ -50,9 +47,7 @@ from shotsieve.review_filters import (
 
 __all__ = [
     "SORT_ORDERS",
-    "ThreadPoolExecutor",
     "VALID_DECISION_STATES",
-    "_PRUNE_MISSING_CACHE_BATCH_SIZE",
     "_build_after_id_filter",
     "_build_file_filters",
     "_build_format_filters",
@@ -83,7 +78,6 @@ __all__ = [
     "list_scan_runs",
     "media_path_for_file",
     "normalize_file_ids",
-    "prune_missing_cache_entries",
     "preview_missing_cache_entries",
     "remove_files_from_cache",
     "review_overview",

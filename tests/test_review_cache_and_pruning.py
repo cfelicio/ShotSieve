@@ -17,7 +17,6 @@ from shotsieve.review import (
     clear_cache_scope,
     media_path_for_file,
     preview_missing_cache_entries,
-    prune_missing_cache_entries,
     remove_files_from_cache,
 )
 from shotsieve.scanner import scan_root
@@ -47,86 +46,6 @@ class FakeLearnedBackend:
 
 def score_with_fake_learned_backend(connection) -> None:
     score_files(connection, learned_backend_factory=lambda model_name: FakeLearnedBackend())
-
-
-def test_prune_missing_cache_entries_removes_managed_preview(tmp_path: Path) -> None:
-    db_path = tmp_path / "data" / "shotsieve.db"
-    preview_dir = tmp_path / "previews"
-    photo_dir = tmp_path / "photos"
-    photo_dir.mkdir()
-    source_path = photo_dir / "sample.jpg"
-    create_image(source_path)
-
-    initialize_database(db_path)
-
-    with connect(db_path) as connection:
-        scan_root(connection, root=photo_dir, recursive=True, extensions=(".jpg",), preview_dir=preview_dir)
-        row = connection.execute("SELECT id, preview_path FROM files LIMIT 1").fetchone()
-        preview_path = Path(row["preview_path"])
-        assert preview_path.exists()
-
-        source_path.unlink()
-        removed = prune_missing_cache_entries(connection, preview_cache_root=preview_dir)
-        count = connection.execute("SELECT COUNT(*) AS count FROM files").fetchone()["count"]
-
-    assert removed == 1
-    assert not preview_path.exists()
-    assert count == 0
-
-
-@pytest.mark.parametrize("stat_error", [PermissionError("denied"), OSError("stat failed")])
-def test_prune_preserves_rows_when_source_stat_is_inaccessible(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    stat_error: OSError,
-) -> None:
-    db_path = tmp_path / "data" / "shotsieve.db"
-    preview_dir = tmp_path / "previews"
-    photo_dir = tmp_path / "photos"
-    photo_dir.mkdir()
-    source_path = photo_dir / "sample.jpg"
-    create_image(source_path)
-    initialize_database(db_path)
-
-    with connect(db_path) as connection:
-        scan_root(connection, root=photo_dir, recursive=True, extensions=(".jpg",), preview_dir=preview_dir)
-        score_with_fake_learned_backend(connection)
-        row = connection.execute("SELECT id, preview_path FROM files LIMIT 1").fetchone()
-        file_id = int(row["id"])
-        preview_path = Path(row["preview_path"])
-        connection.execute(
-            "INSERT INTO review_state(file_id, decision_state, delete_marked, updated_time) VALUES(?, 'delete', 1, 'now')",
-            (file_id,),
-        )
-
-    original_stat = Path.stat
-
-    def blocked_stat(path: Path, *args, **kwargs):
-        if str(path) == str(source_path):
-            raise type(stat_error)(str(stat_error))
-        return original_stat(path, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "stat", blocked_stat)
-    with connect(db_path) as connection:
-        with pytest.raises(type(stat_error)):
-            prune_missing_cache_entries(connection, preview_cache_root=preview_dir)
-        retained = connection.execute(
-            """
-            SELECT files.id, scores.file_id AS score_id, review_state.file_id AS review_id,
-                   files.preview_path
-            FROM files
-            LEFT JOIN scores ON scores.file_id = files.id
-            LEFT JOIN review_state ON review_state.file_id = files.id
-            WHERE files.id = ?
-            """,
-            (file_id,),
-        ).fetchone()
-
-    assert retained["id"] == file_id
-    assert retained["score_id"] == file_id
-    assert retained["review_id"] == file_id
-    assert retained["preview_path"] == str(preview_path)
-    assert preview_path.exists()
 
 
 def test_clear_all_commits_catalog_deletion_before_removing_previews(tmp_path: Path) -> None:
@@ -166,57 +85,6 @@ def test_clear_all_commits_catalog_deletion_before_removing_previews(tmp_path: P
     assert retained["id"] == file_id
     assert retained["preview_path"] == str(preview_path)
     assert preview_path.exists()
-
-
-def test_prune_missing_cache_entries_processes_rows_in_batches(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    db_path = tmp_path / "data" / "shotsieve.db"
-    preview_dir = tmp_path / "previews"
-    photo_dir = tmp_path / "photos"
-    photo_dir.mkdir()
-
-    for name in ("a.jpg", "b.jpg", "c.jpg"):
-        create_image(photo_dir / name)
-
-    initialize_database(db_path)
-
-    batch_sizes: list[int] = []
-
-    class RecordingExecutor:
-        def __init__(self, *, max_workers: int) -> None:
-            self.max_workers = max_workers
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, exc_type, exc, tb) -> None:
-            return None
-
-        def map(self, fn, items):
-            captured_items = list(items)
-            batch_sizes.append(len(captured_items))
-            return [fn(item) for item in captured_items]
-
-    monkeypatch.setattr("shotsieve.review._PRUNE_MISSING_CACHE_BATCH_SIZE", 2, raising=False)
-    monkeypatch.setattr("shotsieve.review.ThreadPoolExecutor", RecordingExecutor)
-
-    with connect(db_path) as connection:
-        scan_root(connection, root=photo_dir, recursive=True, extensions=(".jpg",), preview_dir=preview_dir)
-
-        missing_source = photo_dir / "b.jpg"
-        missing_source.unlink()
-
-        removed = prune_missing_cache_entries(connection, preview_cache_root=preview_dir)
-        remaining_paths = [
-            Path(row["path"]).name
-            for row in connection.execute("SELECT path FROM files ORDER BY path ASC").fetchall()
-        ]
-
-    assert removed == 1
-    assert batch_sizes == [2, 1]
-    assert remaining_paths == ["a.jpg", "c.jpg"]
 
 
 def test_missing_cache_preview_reports_candidates_and_review_impact(tmp_path: Path) -> None:
