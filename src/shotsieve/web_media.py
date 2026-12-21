@@ -162,16 +162,20 @@ def serve_media_response(
                 start = 0
                 end = file_size - 1
 
-    if start > end or start >= file_size:
-        handler.send_error(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
-        return
-
-    content_length = end - start + 1
-    if range_header and (start > 0 or end < file_size - 1):
-        handler.send_response(HTTPStatus.PARTIAL_CONTENT)
-        handler.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
-    else:
+    if file_size == 0 and not range_header:
+        content_length = 0
         handler.send_response(HTTPStatus.OK)
+    else:
+        if start > end or start >= file_size:
+            handler.send_error(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+            return
+
+        content_length = end - start + 1
+        if range_header and (start > 0 or end < file_size - 1):
+            handler.send_response(HTTPStatus.PARTIAL_CONTENT)
+            handler.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
+        else:
+            handler.send_response(HTTPStatus.OK)
 
     handler.send_header("Content-Type", content_type)
     handler.send_header("Content-Length", str(content_length))

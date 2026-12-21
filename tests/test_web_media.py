@@ -396,3 +396,37 @@ class TestMediaStreaming:
         response = urlopen(f"{base_url}/api/media/source?id={file_id}")
         assert response.headers.get("Content-Type") == "image/webp"
 
+    def test_zero_byte_media_returns_200_without_range_and_416_with_range(self, test_server):
+        base_url, db_path, tmp_path = test_server
+        photo_dir = tmp_path / "photos"
+        photo_dir.mkdir()
+        empty_path = photo_dir / "empty.jpg"
+        empty_path.write_bytes(b"")
+
+        with database(db_path) as connection:
+            connection.execute(
+                "INSERT INTO scan_runs(started_time, completed_time, root_path, status) "
+                "VALUES('2026-01-01T00:00:00Z', '2026-01-01T00:01:00Z', ?, 'completed')",
+                (str(photo_dir.resolve()),),
+            )
+            file_id = int(
+                connection.execute(
+                    "INSERT INTO files(path, path_key, format, size_bytes, modified_time, scan_status) "
+                    "VALUES(?, ?, 'jpg', 0, 1700000000.0, 'new')",
+                    (str(empty_path.resolve()), canonical_path_key(empty_path)),
+                ).lastrowid
+            )
+
+        response = urlopen(f"{base_url}/api/media/source?id={file_id}")
+        assert response.status == HTTPStatus.OK
+        assert response.headers.get("Content-Length") == "0"
+        assert response.read() == b""
+
+        range_req = Request(
+            f"{base_url}/api/media/source?id={file_id}",
+            headers={"Range": "bytes=0-10"},
+        )
+        with pytest.raises(HTTPError) as exc_info:
+            urlopen(range_req)
+        assert exc_info.value.code == HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE
+
