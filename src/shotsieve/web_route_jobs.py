@@ -247,20 +247,7 @@ def _handle_cache_post_routes(handler: Any, context: WebRouteContext, parsed: An
         _route(context, "start_cache_clear_job", start_cache_clear_job)(handler, context, payload)
         return True
 
-    if parsed.path != "/api/cache/clear":
-        return False
-
-    payload = deps.read_json_body(handler, max_body_size=context.max_request_body_size)
-    admitted, result = _run_admitted_operation(
-        handler,
-        context,
-        lambda: _route(context, "_execute_cache_clear_request", _execute_cache_clear_request)(
-            context, payload, progress_callback=None, cancel_check=None
-        ),
-    )
-    if admitted:
-        emit_json(handler, result)
-    return True
+    return False
 
 
 def _with_operation_admission(

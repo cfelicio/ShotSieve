@@ -284,7 +284,7 @@ class TestRouteHandling:
         try:
             with socket.create_connection(("127.0.0.1", server.server_port), timeout=2) as client:
                 partial_request = (
-                    f"POST /api/cache/clear HTTP/1.1\r\n"
+                    f"POST /api/cache/clear/start HTTP/1.1\r\n"
                     f"Host: 127.0.0.1:{server.server_port}\r\n"
                     f"Origin: http://127.0.0.1:{server.server_port}\r\n"
                     f"Content-Type: application/json\r\n"
@@ -319,7 +319,7 @@ class TestRouteHandling:
             with socket.create_connection(("127.0.0.1", server.server_port), timeout=2) as client:
                 client.sendall(
                     (
-                        f"POST /api/cache/clear HTTP/1.1\r\n"
+                        f"POST /api/cache/clear/start HTTP/1.1\r\n"
                         f"Host: 127.0.0.1:{server.server_port}\r\n"
                         f"Origin: http://127.0.0.1:{server.server_port}\r\n"
                         f"Content-Type: application/json\r\n"
@@ -332,13 +332,23 @@ class TestRouteHandling:
                 client.sendall(b'"all"}')
 
                 response = read_socket_response(client)
+            payload = json.loads(response.split(b"\r\n\r\n", 1)[1].decode("utf-8"))
+            job_id = payload["job_id"]
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                status_payload = json.loads(
+                    urlopen(f"http://127.0.0.1:{server.server_port}/api/operations/status?job_id={job_id}").read().decode("utf-8")
+                )
+                if status_payload["status"] != "running":
+                    break
+                time.sleep(0.02)
         finally:
             server.shutdown()
             server.server_close()
             thread.join(timeout=5)
 
         assert b"200 OK" in response
-        assert b'"files":' in response
+        assert b'"job_id":' in response
 
     def test_server_returns_408_for_partial_request_headers(self, tmp_path: Path):
         db_path = tmp_path / "data" / "shotsieve.db"
@@ -353,7 +363,7 @@ class TestRouteHandling:
 
         try:
             with socket.create_connection(("127.0.0.1", server.server_port), timeout=2) as client:
-                client.sendall(b"POST /api/cache/clear HTTP/1.1\r\nHost: 127.0.0.1")
+                client.sendall(b"POST /api/cache/clear/start HTTP/1.1\r\nHost: 127.0.0.1")
                 response = read_socket_response(client)
         finally:
             server.shutdown()
@@ -391,7 +401,7 @@ class TestRouteHandling:
             blocking_client = socket.create_connection(("127.0.0.1", server.server_port), timeout=2)
             blocking_client.sendall(
                 (
-                    f"POST /api/cache/clear HTTP/1.1\r\n"
+                    f"POST /api/cache/clear/start HTTP/1.1\r\n"
                     f"Host: 127.0.0.1:{server.server_port}\r\n"
                     f"Origin: http://127.0.0.1:{server.server_port}\r\n"
                     f"Content-Type: application/json\r\n"

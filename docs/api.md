@@ -69,20 +69,18 @@ revision is rejected instead of applying the operation to a different catalog.
 manager to reveal the source file. The response reports `opened`, `path`, and
 the platform `method`.
 
-File deletion and export each have a synchronous compatibility route and an
-asynchronous route:
+File deletion and export use asynchronous start routes:
 
 ```text
-POST /api/files/delete
 POST /api/files/delete/start
-POST /api/files/export
 POST /api/files/export/start
 ```
 
-Use the `/start` routes for UI-sized or larger selections. Their response
-contains a `job_id` and `status: "running"`; the operation result retains
-per-file outcomes and uncertainty information. Export payloads accept `pair_mode`
-(`"both"`, `"raw_only"`, `"rendered_only"`, defaulting to `"both"`).
+Their response contains a `job_id` and `status: "running"`; poll
+`/api/operations/status` and `/api/operations/result` for completion. The
+operation result retains per-file outcomes and uncertainty information. Export
+payloads accept `pair_mode` (`"both"`, `"raw_only"`, `"rendered_only"`,
+defaulting to `"both"`).
 
 ### Analysis and cache jobs
 
@@ -97,8 +95,7 @@ POST /api/cache/clear/start
 ```
 
 `POST /api/cache/missing/apply` applies reviewed, root-scoped missing-entry
-cleanup. `/api/cache/clear` remains as a synchronous compatibility route.
-Estimate routes are `/api/score-estimate` and `/api/compare-estimate`.
+cleanup. Estimate routes are `/api/score-estimate` and `/api/compare-estimate`.
 
 ## Job lifecycle
 

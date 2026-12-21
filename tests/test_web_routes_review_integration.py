@@ -83,42 +83,75 @@ class TestWebRoutesReviewIntegration:
                 return exc.code, json.loads(exc.read().decode("utf-8"))
             return response.status, json.loads(response.read().decode("utf-8"))
 
+        def run_operation(start_path: str, payload: dict[str, object]) -> dict[str, object]:
+            import time
+
+            status, started = post_json(start_path, payload)
+            assert status == HTTPStatus.OK
+            job_id = started["job_id"]
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                state = json.loads(
+                    urlopen(f"{base_url}/api/operations/status?job_id={job_id}").read().decode("utf-8")
+                )
+                if state["status"] != "running":
+                    return state
+                time.sleep(0.02)
+            raise AssertionError(f"Operation {start_path} timed out")
+
         _, current_revision = selection_payload()
         bound_payload = {
             "selection_revision": current_revision,
             "page_selection": selection,
         }
 
+        status, error = post_json(
+            "/api/review/batch",
+            {
+                **bound_payload,
+                "file_ids": [other_id],
+                "decision_state": "delete",
+                "delete_marked": True,
+                "export_marked": False,
+            },
+        )
+        assert status == HTTPStatus.BAD_REQUEST
+        assert "page_selection" in error["error"]
+
         for path, extra in (
+            ("/api/files/delete/start", {"delete_from_disk": True}),
             (
-                "/api/review/batch",
-                {"decision_state": "delete", "delete_marked": True, "export_marked": False},
-            ),
-            ("/api/files/delete", {"delete_from_disk": True}),
-            (
-                "/api/files/export",
+                "/api/files/export/start",
                 {"destination": str(export_destination), "mode": "copy"},
             ),
         ):
-            status, error = post_json(path, {**bound_payload, "file_ids": [other_id], **extra})
-            assert status == HTTPStatus.BAD_REQUEST
-            assert "page_selection" in error["error"]
+            state = run_operation(path, {**bound_payload, "file_ids": [other_id], **extra})
+            assert state["status"] == "failed"
+            assert "page_selection" in state["error"]
 
         _, current_revision = selection_payload()
+        status, error = post_json(
+            "/api/review/batch",
+            {
+                "file_ids": [review_id],
+                "decision_state": "delete",
+                "delete_marked": True,
+                "export_marked": False,
+            },
+        )
+        assert status == HTTPStatus.BAD_REQUEST
+        assert "selection_revision" in error["error"]
+
         for path, extra in (
+            ("/api/files/delete/start", {"delete_from_disk": False}),
             (
-                "/api/review/batch",
-                {"decision_state": "delete", "delete_marked": True, "export_marked": False},
-            ),
-            ("/api/files/delete", {"delete_from_disk": False}),
-            (
-                "/api/files/export",
+                "/api/files/export/start",
                 {"destination": str(export_destination), "mode": "copy"},
             ),
         ):
-            status, error = post_json(path, {"file_ids": [review_id], **extra})
-            assert status == HTTPStatus.BAD_REQUEST
-            assert "selection_revision" in error["error"]
+            state = run_operation(path, {"file_ids": [review_id], **extra})
+            assert state["status"] == "failed"
+            assert "selection_revision" in state["error"]
 
         _, stale_revision = selection_payload()
         status, _ = post_json(
@@ -161,8 +194,8 @@ class TestWebRoutesReviewIntegration:
         assert result == {"updated": 1}
 
         _, current_revision = selection_payload()
-        status, result = post_json(
-            "/api/files/export",
+        export_state = run_operation(
+            "/api/files/export/start",
             {
                 "file_ids": [delete_id],
                 "selection_revision": current_revision,
@@ -171,13 +204,13 @@ class TestWebRoutesReviewIntegration:
                 "mode": "copy",
             },
         )
-        assert status == HTTPStatus.OK
-        assert result["copied"] == 1
+        assert export_state["status"] == "completed"
+        assert export_state["summary"]["copied"] == 1
         assert (export_destination / source_delete.name).exists()
 
         _, current_revision = selection_payload()
-        status, result = post_json(
-            "/api/files/delete",
+        delete_state = run_operation(
+            "/api/files/delete/start",
             {
                 "file_ids": [delete_id],
                 "selection_revision": current_revision,
@@ -185,8 +218,8 @@ class TestWebRoutesReviewIntegration:
                 "delete_from_disk": True,
             },
         )
-        assert status == HTTPStatus.OK
-        assert result["deleted_ids"] == [delete_id]
+        assert delete_state["status"] == "completed"
+        assert delete_state["summary"]["deleted_ids"] == [delete_id]
 
         assert source_other.exists()
         assert source_review.exists()
@@ -275,6 +308,8 @@ class TestWebRoutesReviewIntegration:
             read_json_body=lambda _handler, *, max_body_size: {"scope": "missing"},
             required_choice=required_choice,
         )
+        from shotsieve.job_registry import JobRegistry
+
         context = route_module.WebRouteContext(
             db_path=tmp_path / "shotsieve.db",
             operation_lock=threading.Lock(),
@@ -285,8 +320,9 @@ class TestWebRoutesReviewIntegration:
             static_dir=tmp_path,
             media_mime_fallbacks={},
             dependencies=deps,
+            operation_registry=JobRegistry(),
         )
-        handler = SimpleNamespace(path="/api/cache/clear", headers={"Content-Length": "20"})
+        handler = SimpleNamespace(path="/api/cache/clear/start", headers={"Content-Length": "20"})
 
         with pytest.raises(ValueError, match="scope must be one of: scores, review, all"):
             route_module._handle_cache_post_routes(handler, context, urlparse(handler.path))
@@ -372,8 +408,10 @@ class TestWebRoutesReviewIntegration:
         assert overview["catalog"]["total_files"] == 2
         assert reviewed["ids"] == [b_id]
 
+        import time
+
         delete_request = Request(
-            f"{base_url}/api/files/delete",
+            f"{base_url}/api/files/delete/start",
             data=json.dumps({
                 "selection": {"scope": "review-state", "marked": "delete", "root": root_b_text},
                 "selection_revision": reviewed["selection_revision"],
@@ -382,7 +420,19 @@ class TestWebRoutesReviewIntegration:
             headers={"Content-Type": "application/json", "Origin": base_url},
             method="POST",
         )
-        deleted = json.loads(urlopen(delete_request).read().decode("utf-8"))
+        started = json.loads(urlopen(delete_request).read().decode("utf-8"))
+        job_id = started["job_id"]
+        deadline = time.monotonic() + 5.0
+        delete_state = None
+        while time.monotonic() < deadline:
+            delete_state = json.loads(
+                urlopen(f"{base_url}/api/operations/status?job_id={job_id}").read().decode("utf-8")
+            )
+            if delete_state["status"] != "running":
+                break
+            time.sleep(0.02)
+        assert delete_state is not None and delete_state["status"] == "completed"
+        deleted = delete_state["summary"]
 
         assert deleted["deleted_ids"] == [b_id]
         assert not source_b.exists()
@@ -568,7 +618,7 @@ class TestWebRoutesReviewIntegration:
         base_url, _, _ = test_server
 
         request = Request(
-            f"{base_url}/api/cache/clear",
+            f"{base_url}/api/cache/clear/start",
             data=json.dumps({"scope": "missing"}).encode("utf-8"),
             headers={"Content-Type": "application/json", "Origin": base_url},
             method="POST",
@@ -580,6 +630,8 @@ class TestWebRoutesReviewIntegration:
         assert exc_info.value.code == HTTPStatus.BAD_REQUEST
 
     def test_files_export_route_rejects_non_string_destination_and_mode(self, test_server, monkeypatch):
+        import time
+
         base_url, _, _ = test_server
         from shotsieve import web as web_module
 
@@ -592,24 +644,42 @@ class TestWebRoutesReviewIntegration:
         monkeypatch.setattr(web_module, "export_files", fake_export_files)
 
         req = Request(
-            f"{base_url}/api/files/export",
+            f"{base_url}/api/files/export/start",
             data=json.dumps({"file_ids": [1], "destination": None, "mode": 123}).encode("utf-8"),
             headers={"Content-Type": "application/json", "Origin": base_url},
             method="POST",
         )
 
-        with pytest.raises(HTTPError) as exc_info:
-            urlopen(req)
+        started = json.loads(urlopen(req).read().decode("utf-8"))
+        job_id = started["job_id"]
+        deadline = time.monotonic() + 5.0
+        state = None
+        while time.monotonic() < deadline:
+            state = json.loads(
+                urlopen(f"{base_url}/api/operations/status?job_id={job_id}").read().decode("utf-8")
+            )
+            if state["status"] != "running":
+                break
+            time.sleep(0.02)
 
-        assert exc_info.value.code == HTTPStatus.BAD_REQUEST
+        assert state is not None and state["status"] == "failed"
         assert called["export"] is False
 
-    def test_remove_cache_route_is_removed(self, test_server):
+    @pytest.mark.parametrize(
+        "retired_path",
+        [
+            "/api/files/remove-cache",
+            "/api/files/delete",
+            "/api/files/export",
+            "/api/cache/clear",
+        ],
+    )
+    def test_retired_mutation_routes_return_not_found(self, test_server, retired_path: str):
         base_url, _, _ = test_server
         req = Request(
-            f"{base_url}/api/files/remove-cache",
+            f"{base_url}{retired_path}",
             data=json.dumps({"file_ids": [1]}).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", "Origin": base_url},
             method="POST",
         )
 

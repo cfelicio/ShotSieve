@@ -19,6 +19,7 @@ def _captured_list(store: dict[str, object], key: str) -> list[object]:
 
 def test_cache_post_route_family_rejects_missing_scope(tmp_path: Path):
     from shotsieve import web_routes as route_module
+    from shotsieve.job_registry import JobRegistry
 
     def required_choice(value, *, name, choices):
         if value not in choices:
@@ -39,8 +40,9 @@ def test_cache_post_route_family_rejects_missing_scope(tmp_path: Path):
         static_dir=tmp_path,
         media_mime_fallbacks={},
         dependencies=deps,
+        operation_registry=JobRegistry(),
     )
-    handler = SimpleNamespace(path="/api/cache/clear", headers={"Content-Length": "20"})
+    handler = SimpleNamespace(path="/api/cache/clear/start", headers={"Content-Length": "20"})
 
     with pytest.raises(ValueError, match="scope must be one of: scores, review, all"):
         route_module._handle_cache_post_routes(handler, context, urlparse(handler.path))
@@ -209,13 +211,15 @@ def test_files_delete_route_accepts_review_state_selection_payload(tmp_path: Pat
         media_mime_fallbacks={},
         dependencies=deps,
     )
-    handler = SimpleNamespace(path="/api/files/delete", headers={"Content-Length": "20"})
+    result = route_module._execute_delete_request(
+        context,
+        deps.read_json_body(None, max_body_size=1024),
+        progress_callback=None,
+        cancel_check=None,
+    )
 
-    handled = route_module._handle_file_action_post_routes(handler, context, urlparse(handler.path))
-
-    assert handled is True
     assert captured["deleted_batches"] == [[11, 12], [13]]
-    assert captured["payload"] == {
+    assert result == {
         "deleted_ids": [11, 12, 13],
         "deleted_count": 3,
         "failed": [],
@@ -257,10 +261,14 @@ def test_files_delete_route_rejects_review_state_selection_without_root(tmp_path
         media_mime_fallbacks={},
         dependencies=deps,
     )
-    handler = SimpleNamespace(path="/api/files/delete", headers={"Content-Length": "20"})
 
     with pytest.raises(ValueError, match="selection.root is required"):
-        route_module._handle_file_action_post_routes(handler, context, urlparse(handler.path))
+        route_module._execute_delete_request(
+            context,
+            deps.read_json_body(None, max_body_size=1024),
+            progress_callback=None,
+            cancel_check=None,
+        )
 
 
 def test_files_export_route_accepts_review_browser_selection_payload(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -326,13 +334,15 @@ def test_files_export_route_accepts_review_browser_selection_payload(tmp_path: P
         media_mime_fallbacks={},
         dependencies=deps,
     )
-    handler = SimpleNamespace(path="/api/files/export", headers={"Content-Length": "20"})
+    result = route_module._execute_export_request(
+        context,
+        deps.read_json_body(None, max_body_size=1024),
+        progress_callback=None,
+        cancel_check=None,
+    )
 
-    handled = route_module._handle_file_action_post_routes(handler, context, urlparse(handler.path))
-
-    assert handled is True
     assert captured["export_batches"] == [[21, 22], [23]]
-    assert captured["payload"] == {"copied": 3, "moved": 0, "failed": []}
+    assert route_module._export_result_payload(result) == {"copied": 3, "moved": 0, "failed": []}
 
 
 def test_files_export_direct_failure_retains_unprocessed_ids(tmp_path: Path):
@@ -557,12 +567,13 @@ def test_files_delete_route_accepts_file_ids_with_matching_page_revision(tmp_pat
         media_mime_fallbacks={},
         dependencies=deps,
     )
-    handler = SimpleNamespace(path="/api/files/delete", headers={"Content-Length": "20"})
+    result = route_module._execute_delete_request(
+        context,
+        deps.read_json_body(None, max_body_size=1024),
+        progress_callback=None,
+        cancel_check=None,
+    )
 
-    handled = route_module._handle_file_action_post_routes(handler, context, urlparse(handler.path))
-
-    assert handled is True
-    result = captured["payload"]
     assert result["deleted_count"] == 3
 
 
@@ -610,10 +621,14 @@ def test_files_delete_route_rejects_file_ids_with_mismatched_page_revision(tmp_p
         media_mime_fallbacks={},
         dependencies=deps,
     )
-    handler = SimpleNamespace(path="/api/files/delete", headers={"Content-Length": "20"})
 
     with pytest.raises(ValueError, match="Selected results changed"):
-        route_module._handle_file_action_post_routes(handler, context, urlparse(handler.path))
+        route_module._execute_delete_request(
+            context,
+            deps.read_json_body(None, max_body_size=1024),
+            progress_callback=None,
+            cancel_check=None,
+        )
 
 
 def test_files_delete_route_rejects_file_ids_without_page_revision(tmp_path: Path):
@@ -654,10 +669,14 @@ def test_files_delete_route_rejects_file_ids_without_page_revision(tmp_path: Pat
         media_mime_fallbacks={},
         dependencies=deps,
     )
-    handler = SimpleNamespace(path="/api/files/delete", headers={"Content-Length": "20"})
 
     with pytest.raises(ValueError, match="selection_revision is required"):
-        route_module._handle_file_action_post_routes(handler, context, urlparse(handler.path))
+        route_module._execute_delete_request(
+            context,
+            deps.read_json_body(None, max_body_size=1024),
+            progress_callback=None,
+            cancel_check=None,
+        )
 
 
 def test_files_delete_route_rejects_review_browser_selection_without_root(tmp_path: Path):
@@ -702,7 +721,11 @@ def test_files_delete_route_rejects_review_browser_selection_without_root(tmp_pa
         media_mime_fallbacks={},
         dependencies=deps,
     )
-    handler = SimpleNamespace(path="/api/files/delete", headers={"Content-Length": "20"})
 
     with pytest.raises(ValueError, match="selection.root is required for destructive bulk operations"):
-        route_module._handle_file_action_post_routes(handler, context, urlparse(handler.path))
+        route_module._execute_delete_request(
+            context,
+            deps.read_json_body(None, max_body_size=1024),
+            progress_callback=None,
+            cancel_check=None,
+        )

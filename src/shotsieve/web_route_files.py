@@ -141,42 +141,9 @@ def _handle_file_action_post_routes(handler: Any, context: WebRouteContext, pars
         emit_json(handler, {"opened": True, "path": str(media_result.path), "method": method})
         return True
 
-    if parsed.path == "/api/files/delete":
-        payload = deps.read_json_body(handler, max_body_size=context.max_request_body_size)
-        from shotsieve.web_route_jobs import _run_admitted_operation
-
-        admitted, delete_result = _run_admitted_operation(
-            handler,
-            context,
-            lambda: _route(context, "_execute_delete_request", _execute_delete_request)(
-                context, payload, progress_callback=None, cancel_check=None
-            ),
-        )
-        if admitted:
-            emit_json(handler, delete_result)
-        return True
-
     if parsed.path == "/api/files/delete/start":
         payload = deps.read_json_body(handler, max_body_size=context.max_request_body_size)
         _route(context, "start_delete_job", _start_delete_job)(handler, context, payload)
-        return True
-
-    if parsed.path == "/api/files/export":
-        payload = deps.read_json_body(handler, max_body_size=context.max_request_body_size)
-        from shotsieve.web_route_jobs import _run_admitted_operation
-
-        admitted, export_result = _run_admitted_operation(
-            handler,
-            context,
-            lambda: _route(context, "_execute_export_request", _execute_export_request)(
-                context, payload, progress_callback=None, cancel_check=None
-            ),
-        )
-        if admitted:
-            emit_json(
-                handler,
-                _route(context, "_export_result_payload", _export_result_payload)(export_result),
-            )
         return True
 
     if parsed.path == "/api/files/export/start":
