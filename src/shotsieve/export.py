@@ -92,7 +92,7 @@ def export_files(
     """
     if mode not in ("copy", "move"):
         raise ValueError(f"Export mode must be 'copy' or 'move', got '{mode}'")
-    if pair_mode not in ("both", "raw_only", "rendered_only", "none"):
+    if pair_mode not in ("both", "raw_only", "rendered_only"):
         raise ValueError(f"Export pair_mode must be 'both', 'raw_only', or 'rendered_only', got '{pair_mode}'")
 
     # Keep the spelling supplied by the caller after making relative paths
@@ -174,7 +174,7 @@ def export_files(
             else:
                 target_unique_ids.append(fid)
         target_unique_ids = list(dict.fromkeys(target_unique_ids))
-    elif pair_mode == "rendered_only":
+    else:
         primary_by_companion: dict[int, int] = {}
         for id_batch in iter_sqlite_id_batches(connection, unique_ids):
             placeholders = ",".join("?" for _ in id_batch)
@@ -194,8 +194,6 @@ def export_files(
                 )
         target_unique_ids = [primary_by_companion.get(fid, fid) for fid in unique_ids]
         target_unique_ids = list(dict.fromkeys(target_unique_ids))
-    else:
-        target_unique_ids = unique_ids
 
     if target_unique_ids != unique_ids:
         for id_batch in iter_sqlite_id_batches(connection, target_unique_ids):

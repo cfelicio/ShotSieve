@@ -9,7 +9,6 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Callable, Iterable, Sequence
 
-from shotsieve.config import BROWSER_SAFE_EXTENSIONS as _BROWSER_SAFE_EXTENSIONS
 from shotsieve.db import (
     get_all_paired_file_ids,
     infer_preview_cache_roots,
@@ -28,9 +27,6 @@ from shotsieve.models import (
 from shotsieve.preview import clear_preview_cache_dir, delete_managed_preview_file
 
 _MISSING_CACHE_TOKEN_VERSION = "missing-cache-v1"
-
-# Preserve the historical module-level compatibility export.
-BROWSER_SAFE_EXTENSIONS = _BROWSER_SAFE_EXTENSIONS
 
 
 @dataclass(slots=True)

@@ -438,7 +438,7 @@ def _execute_export_request(
     pair_mode = (
         "both"
         if pair_mode_raw is None
-        else deps.required_choice(pair_mode_raw, name="pair_mode", choices=("both", "raw_only", "rendered_only", "none"))
+        else deps.required_choice(pair_mode_raw, name="pair_mode", choices=("both", "raw_only", "rendered_only"))
     )
     coerce_bool = getattr(deps, "coerce_bool", None)
     create_destination = coerce_bool(payload.get("create_destination"), default=False) if callable(coerce_bool) else bool(payload.get("create_destination", False))
