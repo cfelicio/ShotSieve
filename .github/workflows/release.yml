@@ -16,8 +16,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: write
-  actions: write
+  contents: read
 
 env:
   PYTHONUNBUFFERED: "1"
@@ -361,6 +360,9 @@ jobs:
   publish-release:
     name: publish-release
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
     needs:
       - build-python-dist
       - build-tier1-portable-bundles
