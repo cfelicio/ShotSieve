@@ -58,7 +58,7 @@ def _without_torch_test_assets(entries):
 # sidecar-only dependency for torchless runtime packs; collecting pyiqa here
 # would make PyInstaller follow its Torch imports and pull Torch back into the
 # portable archive.  Keep the full set for legacy/non-torchless builds.
-difficult_packages = ["numpy", "PIL", "fastapi", "uvicorn", "jinja2", "icecream", "setuptools", "pip"]
+difficult_packages = ["numpy", "PIL", "icecream", "setuptools", "pip"]
 if not skip_bundled_torch:
     difficult_packages.extend(["pyiqa", "torch", "torchvision"])
 
@@ -100,12 +100,6 @@ hiddenimports += [
     "shotsieve.desktop",
     "shotsieve.web",
     "shotsieve.learned_iqa",
-    "uvicorn.protocols.http.h11_impl",
-    "uvicorn.protocols.http.httptools_impl",
-    "uvicorn.protocols.websockets.websockets_impl",
-    "uvicorn.protocols.websockets.wsproto_impl",
-    "uvicorn.loop.asyncio",
-    "uvicorn.loop.uvloop",
     "email.mime.text",
     "email.mime.multipart"
 ]
