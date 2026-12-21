@@ -229,7 +229,7 @@ function Install-TorchVariant {
         }
         "cuda" {
             Write-Host "Installing the pinned CUDA Torch/Torchvision pair for torchless runtime-pack target..."
-            & $PythonCommand -m pip install --upgrade --force-reinstall --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cu130 --trusted-host download.pytorch.org @constraintArgs
+            & $PythonCommand -m pip install --upgrade --force-reinstall --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cu130 @constraintArgs
             break
         }
         "xpu" {

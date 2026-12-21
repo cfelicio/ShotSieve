@@ -418,7 +418,7 @@ def torch_install_plan(
 
     if resolved_runtime == "cuda":
         packages = TORCH_REQUIREMENTS
-        index_args = ("--index-url", PYTORCH_CUDA_INDEX_URL, "--trusted-host", "download.pytorch.org")
+        index_args = ("--index-url", PYTORCH_CUDA_INDEX_URL)
     elif resolved_runtime == "xpu":
         packages = XPU_TORCH_REQUIREMENTS
         index_args = (
@@ -439,7 +439,7 @@ def torch_install_plan(
         )
     elif resolved_runtime == "cpu" and target_platform in {"windows", "linux"}:
         packages = TORCH_REQUIREMENTS
-        index_args = ("--index-url", PYTORCH_CPU_INDEX_URL, "--trusted-host", "download.pytorch.org")
+        index_args = ("--index-url", PYTORCH_CPU_INDEX_URL)
     elif resolved_runtime in {"cpu", "mps", "default"}:
         packages = TORCH_REQUIREMENTS
         index_args = ()

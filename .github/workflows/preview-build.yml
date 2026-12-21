@@ -161,7 +161,7 @@ jobs:
       - name: Install pinned CUDA Torch runtime
         if: matrix.torchVariant == 'cuda'
         run: |
-          python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cu130 --trusted-host download.pytorch.org -c ${{ env.RELEASE_CONSTRAINTS }} -c ${{ matrix.constraintsFile }}
+          python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cu130 -c ${{ env.RELEASE_CONSTRAINTS }} -c ${{ matrix.constraintsFile }}
 
       - name: Install pinned Intel XPU Torch runtime
         if: matrix.torchVariant == 'xpu'
