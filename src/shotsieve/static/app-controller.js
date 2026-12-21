@@ -600,8 +600,8 @@
         updateResourceProfileDetail(hw);
       }
 
-      const rawExts = options.default_extensions.filter(e => [".3fr",".arw",".cr2",".cr3",".dng",".nef",".orf",".raf",".rw2"].includes(e));
-      const heifExts = options.default_extensions.filter(e => [".heic",".heif"].includes(e));
+      const rawExts = options.default_extensions.filter(e => [".3fr",".arw",".cr2",".cr3",".dng",".nef",".orf",".raf",".raw",".rw2"].includes(e));
+      const heifExts = options.default_extensions.filter(e => [".heic",".heif",".hif"].includes(e));
       const stdExts = options.default_extensions.filter(e => [".jpg",".jpeg",".png",".tif",".tiff"].includes(e));
       const systemInfo = [
         ["Standard Formats", stdExts.map(e => e.replace(".","").toUpperCase()).join(", ") || "None"],

@@ -823,6 +823,13 @@ class TestStaticAssetHeaders:
         assert 'replace(/^(?:\\.\\/|~\\/)+/, "")' in controller_body
         assert 'rootFilter.add(new Option(previous, previous, false, true));' in controller_body
 
+    def test_static_js_system_info_includes_raw_and_hif_extensions(self, test_server):
+        base_url, _, _ = test_server
+        controller_body = urlopen(f"{base_url}/app-controller.js").read().decode("utf-8")
+
+        assert '".raw"' in controller_body
+        assert '".hif"' in controller_body
+
     def test_static_js_scan_uses_async_job_polling_routes(self, test_server):
         base_url, _, _ = test_server
         body = self._combined_js(base_url)
