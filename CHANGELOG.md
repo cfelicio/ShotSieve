@@ -2,6 +2,44 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.5.6] - 2026-12-24
+
+### Fixed
+
+- Unlinked diverged `file_pairs` rows when a `mode="move"`, `pair_mode="both"`
+  export is cancelled mid-pair via `cancel_check` or `progress_callback`, so
+  later deletion of the unmoved companion cannot affect the moved file.
+- Improved paired-ID ordering in `get_all_paired_file_ids` from O(n²) to
+  O(n log n) and batched `file_pairs` queries in `export_files` for `raw_only`
+  and `rendered_only` modes.
+- Served 0-byte media GET requests without a `Range` header as `200 OK`
+  (`Content-Length: 0`) while keeping `416 Requested Range Not Satisfiable`
+  when a `Range` header is supplied.
+- Included `.raw` and `.hif` extensions in the Settings System Info format
+  display.
+
+### Security
+
+- Enforced HTTPS/local-only URI schemes for bootstrap manifests and required
+  `https://` for runtime asset, split-part, and GitHub release asset URLs.
+- Restricted GitHub bearer token forwarding in `open_url` to HTTPS allowlisted
+  GitHub hosts (default port 443, no userinfo), blocked non-HTTPS redirects,
+  and stripped `Authorization` on off-allowlist redirects.
+- Removed `--trusted-host download.pytorch.org` TLS verification bypasses from
+  sidecar installs, Windows build scripts, and CI/release workflows.
+- Scoped `contents: write` and `actions: write` permissions in `release.yml`
+  solely to the `publish-release` job.
+
+### Changed
+
+- Retired unused synchronous mutation routes (`POST /api/files/delete`,
+  `POST /api/files/export`, `POST /api/cache/clear`) in favor of the async
+  `/start` routes used by the UI, and removed unused `pair_mode="none"`.
+- Pruned orphaned internal helpers, dead compatibility shims, and unused
+  `fastapi`/`uvicorn`/`jinja2` entries from `shotsieve.spec`.
+- Updated architecture, API, and configuration documentation to match current
+  module ownership, companion metadata, and default decode limits.
+
 ## [0.5.5] - 2026-12-08
 
 ### Changed
