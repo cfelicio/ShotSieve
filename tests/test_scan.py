@@ -1165,3 +1165,37 @@ def test_parallel_scan_persists_results_in_input_order(
     assert stored_paths == [str(path) for path in paths]
 
 
+def test_finalize_completed_scan_logs_warning_when_pair_reconciliation_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import shotsieve.db as db_module
+
+    db_path = tmp_path / "data" / "shotsieve.db"
+    preview_dir = tmp_path / "previews"
+    photo_dir = tmp_path / "photos"
+    photo_dir.mkdir()
+    shared_create_image(photo_dir / "sample.jpg")
+    initialize_database(db_path)
+
+    monkeypatch.setattr(
+        db_module,
+        "reconcile_catalog_pairs",
+        lambda _connection: (_ for _ in ()).throw(RuntimeError("simulated pair reconcile error")),
+    )
+
+    with connect(db_path) as connection:
+        with caplog.at_level("WARNING", logger="shotsieve.scanner"):
+            summary = scan_root(
+                connection,
+                root=photo_dir,
+                recursive=True,
+                extensions=(".jpg",),
+                preview_dir=preview_dir,
+            )
+
+    assert summary.files_seen == 1
+    assert any("Failed to reconcile catalog pairs after scan" in record.getMessage() for record in caplog.records)
+
+

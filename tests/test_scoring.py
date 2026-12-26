@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 from typing import cast
 
+import pytest
 from PIL import Image
 from PIL import ImageDraw
 from PIL import ImageFilter
@@ -827,6 +828,36 @@ def test_score_files_releases_backend_after_scoring(tmp_path: Path) -> None:
 
     assert summary.files_scored == 1
     assert close_calls == 1
+
+
+def test_upsert_score_row_logs_warning_when_companion_mirroring_fails(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    db_path = tmp_path / "data" / "shotsieve.db"
+    initialize_database(db_path)
+
+    with connect(db_path) as connection:
+        row_id = int(
+            connection.execute(
+                """
+                INSERT INTO files(path, path_key, format, size_bytes, modified_time, scan_status)
+                VALUES('sample.jpg', 'sample.jpg', 'jpg', 10, 100.0, 'ready')
+                """
+            ).lastrowid
+        )
+        connection.execute("DROP TABLE file_pairs")
+        row = connection.execute("SELECT id, modified_time, size_bytes FROM files WHERE id = ?", (row_id,)).fetchone()
+        with caplog.at_level("WARNING", logger="shotsieve.scoring"):
+            scoring_module.upsert_score_row(
+                connection,
+                row,
+                learned=LearnedScoreResult(raw_score=0.8, normalized_score=80.0, confidence=90.0),
+                learned_backend="topiq_nr",
+                learned_model_version="v1",
+            )
+
+    assert any("Failed to mirror score" in record.getMessage() for record in caplog.records)
 
 
 

@@ -1368,8 +1368,13 @@ def upsert_score_row(
                     now_text,
                 ),
             )
-    except Exception:
-        pass
+    except Exception as exc:
+        log.warning(
+            "Failed to mirror score for file_id=%s to companion RAW rows: %s",
+            row["id"],
+            exc,
+            exc_info=True,
+        )
 
 
 def select_analysis_path(

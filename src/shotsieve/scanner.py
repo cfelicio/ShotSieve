@@ -1,5 +1,6 @@
 import concurrent.futures
 import fnmatch
+import logging
 import os
 import stat
 from collections.abc import Callable, Iterable, Sequence
@@ -19,6 +20,8 @@ from shotsieve.db import (
 from shotsieve.image_conversion import DEFAULT_MAX_DECODE_PIXELS, IMAGE_CONVERSION_VERSION
 from shotsieve.models import ScanRunDiagnostic, ScanSummary
 from shotsieve.preview import generate_preview
+
+log = logging.getLogger(__name__)
 
 
 def canonical_path_key(path: Path) -> str:
@@ -520,8 +523,8 @@ def _finalize_completed_scan(
     from shotsieve.db import reconcile_catalog_pairs
     try:
         reconcile_catalog_pairs(connection)
-    except Exception:
-        pass
+    except Exception as exc:
+        log.warning("Failed to reconcile catalog pairs after scan: %s", exc, exc_info=True)
     connection.execute(
         """
         UPDATE scan_runs
