@@ -57,6 +57,121 @@ class _ExportRowOutcome:
     needs_rollback: bool = False
 
 
+def _validate_export_destination(destination: str, *, create_destination: bool) -> Path:
+    # Keep the spelling supplied by the caller after making relative paths
+    # absolute.  Resolving a remote path can perform an unnecessary network
+    # round-trip and can also change the relationship between a mapped drive
+    # and its equivalent UNC path.
+    dest_path = Path(destination).expanduser()
+    if not dest_path.is_absolute():
+        dest_path = Path.cwd() / dest_path
+    dest_path = Path(os.path.abspath(dest_path))
+
+    # Defense-in-depth: refuse system-critical directories.
+    _reject_system_directory(dest_path)
+
+    if create_destination and not dest_path.exists():
+        try:
+            dest_path.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise ValueError(f"Cannot create destination directory {dest_path}: {exc}") from exc
+
+    try:
+        destination_stat = dest_path.stat()
+    except (FileNotFoundError, NotADirectoryError) as exc:
+        raise ValueError(f"Destination directory does not exist: {dest_path}") from exc
+    except OSError as exc:
+        raise ValueError(f"Destination directory cannot be accessed: {dest_path}: {exc}") from exc
+    if not stat.S_ISDIR(destination_stat.st_mode):
+        raise ValueError(f"Destination path is not a directory: {dest_path}")
+    return dest_path
+
+
+def _resolve_export_target_ids(connection, unique_ids: list[int], *, pair_mode: str) -> list[int]:
+    if pair_mode == "both":
+        return get_all_paired_file_ids(connection, unique_ids)
+    if pair_mode == "raw_only":
+        companions_by_primary: dict[int, list[int]] = {}
+        for id_batch in iter_sqlite_id_batches(connection, unique_ids):
+            placeholders = ",".join("?" for _ in id_batch)
+            companion_rows = connection.execute(
+                f"""
+                SELECT primary_file_id, companion_file_id
+                  FROM file_pairs
+                 WHERE primary_file_id IN ({placeholders})
+                 ORDER BY primary_file_id ASC, companion_file_id ASC
+                """,
+                id_batch,
+            ).fetchall()
+            for pair_row in companion_rows:
+                companions_by_primary.setdefault(int(pair_row["primary_file_id"]), []).append(
+                    int(pair_row["companion_file_id"])
+                )
+        target_ids: list[int] = []
+        for fid in unique_ids:
+            companions = companions_by_primary.get(fid)
+            if companions:
+                target_ids.extend(companions)
+            else:
+                target_ids.append(fid)
+        return list(dict.fromkeys(target_ids))
+
+    primary_by_companion: dict[int, int] = {}
+    for id_batch in iter_sqlite_id_batches(connection, unique_ids):
+        placeholders = ",".join("?" for _ in id_batch)
+        primary_rows = connection.execute(
+            f"""
+            SELECT companion_file_id, primary_file_id
+              FROM file_pairs
+             WHERE companion_file_id IN ({placeholders})
+             ORDER BY companion_file_id ASC, primary_file_id ASC
+            """,
+            id_batch,
+        ).fetchall()
+        for pair_row in primary_rows:
+            primary_by_companion.setdefault(
+                int(pair_row["companion_file_id"]),
+                int(pair_row["primary_file_id"]),
+            )
+    return list(dict.fromkeys(primary_by_companion.get(fid, fid) for fid in unique_ids))
+
+
+def _load_export_rows(connection, file_ids: list[int], *, pair_mode: str) -> list:
+    # Deduplicate while preserving the caller's order.  Besides matching the
+    # requested selection order, this makes cancellation summaries identify
+    # the rows that were actually left unprocessed rather than relying on
+    # database ID ordering.
+    unique_ids = list(dict.fromkeys(file_ids))
+
+    rows_by_id = {}
+    for id_batch in iter_sqlite_id_batches(connection, unique_ids):
+        placeholders = ",".join("?" for _ in id_batch)
+        selected_rows = connection.execute(
+            f"SELECT id, path, preview_path FROM files WHERE id IN ({placeholders})",
+            id_batch,
+        ).fetchall()
+        rows_by_id.update({row["id"]: row for row in selected_rows})
+    rows = [rows_by_id[file_id] for file_id in unique_ids if file_id in rows_by_id]
+
+    # Validate: all requested IDs must exist in the database.
+    found_ids = {row["id"] for row in rows}
+    missing_ids = [fid for fid in unique_ids if fid not in found_ids]
+    if missing_ids:
+        raise ValueError(f"File IDs not found in database: {missing_ids}")
+
+    target_unique_ids = _resolve_export_target_ids(connection, unique_ids, pair_mode=pair_mode)
+    if target_unique_ids != unique_ids:
+        for id_batch in iter_sqlite_id_batches(connection, target_unique_ids):
+            placeholders = ",".join("?" for _ in id_batch)
+            selected_rows = connection.execute(
+                f"SELECT id, path, preview_path FROM files WHERE id IN ({placeholders})",
+                id_batch,
+            ).fetchall()
+            rows_by_id.update({row["id"]: row for row in selected_rows})
+        rows = [rows_by_id[file_id] for file_id in target_unique_ids if file_id in rows_by_id]
+    return rows
+
+
 def export_files(
     connection,
     *,
@@ -95,115 +210,12 @@ def export_files(
     if pair_mode not in ("both", "raw_only", "rendered_only"):
         raise ValueError(f"Export pair_mode must be 'both', 'raw_only', or 'rendered_only', got '{pair_mode}'")
 
-    # Keep the spelling supplied by the caller after making relative paths
-    # absolute.  Resolving a remote path can perform an unnecessary network
-    # round-trip and can also change the relationship between a mapped drive
-    # and its equivalent UNC path.
-    dest_path = Path(destination).expanduser()
-    if not dest_path.is_absolute():
-        dest_path = Path.cwd() / dest_path
-    dest_path = Path(os.path.abspath(dest_path))
-
-    # Defense-in-depth: refuse system-critical directories.
-    _reject_system_directory(dest_path)
-
-    if create_destination and not dest_path.exists():
-        try:
-            dest_path.mkdir(parents=True, exist_ok=True)
-        except OSError as exc:
-            raise ValueError(f"Cannot create destination directory {dest_path}: {exc}") from exc
-
-    try:
-        destination_stat = dest_path.stat()
-    except (FileNotFoundError, NotADirectoryError) as exc:
-        raise ValueError(f"Destination directory does not exist: {dest_path}") from exc
-    except OSError as exc:
-        raise ValueError(f"Destination directory cannot be accessed: {dest_path}: {exc}") from exc
-    if not stat.S_ISDIR(destination_stat.st_mode):
-        raise ValueError(f"Destination path is not a directory: {dest_path}")
+    dest_path = _validate_export_destination(destination, create_destination=create_destination)
 
     if not file_ids:
         return ExportSummary()
 
-    # Deduplicate while preserving the caller's order.  Besides matching the
-    # requested selection order, this makes cancellation summaries identify
-    # the rows that were actually left unprocessed rather than relying on
-    # database ID ordering.
-    unique_ids = list(dict.fromkeys(file_ids))
-
-    rows_by_id = {}
-    for id_batch in iter_sqlite_id_batches(connection, unique_ids):
-        placeholders = ",".join("?" for _ in id_batch)
-        selected_rows = connection.execute(
-            f"SELECT id, path, preview_path FROM files WHERE id IN ({placeholders})",
-            id_batch,
-        ).fetchall()
-        rows_by_id.update({row["id"]: row for row in selected_rows})
-    rows = [rows_by_id[file_id] for file_id in unique_ids if file_id in rows_by_id]
-
-    # Validate: all requested IDs must exist in the database.
-    found_ids = {row["id"] for row in rows}
-    missing_ids = [fid for fid in unique_ids if fid not in found_ids]
-    if missing_ids:
-        raise ValueError(f"File IDs not found in database: {missing_ids}")
-
-    if pair_mode == "both":
-        target_unique_ids = get_all_paired_file_ids(connection, unique_ids)
-    elif pair_mode == "raw_only":
-        companions_by_primary: dict[int, list[int]] = {}
-        for id_batch in iter_sqlite_id_batches(connection, unique_ids):
-            placeholders = ",".join("?" for _ in id_batch)
-            companion_rows = connection.execute(
-                f"""
-                SELECT primary_file_id, companion_file_id
-                  FROM file_pairs
-                 WHERE primary_file_id IN ({placeholders})
-                 ORDER BY primary_file_id ASC, companion_file_id ASC
-                """,
-                id_batch,
-            ).fetchall()
-            for pair_row in companion_rows:
-                companions_by_primary.setdefault(int(pair_row["primary_file_id"]), []).append(
-                    int(pair_row["companion_file_id"])
-                )
-        target_unique_ids = []
-        for fid in unique_ids:
-            companions = companions_by_primary.get(fid)
-            if companions:
-                target_unique_ids.extend(companions)
-            else:
-                target_unique_ids.append(fid)
-        target_unique_ids = list(dict.fromkeys(target_unique_ids))
-    else:
-        primary_by_companion: dict[int, int] = {}
-        for id_batch in iter_sqlite_id_batches(connection, unique_ids):
-            placeholders = ",".join("?" for _ in id_batch)
-            primary_rows = connection.execute(
-                f"""
-                SELECT companion_file_id, primary_file_id
-                  FROM file_pairs
-                 WHERE companion_file_id IN ({placeholders})
-                 ORDER BY companion_file_id ASC, primary_file_id ASC
-                """,
-                id_batch,
-            ).fetchall()
-            for pair_row in primary_rows:
-                primary_by_companion.setdefault(
-                    int(pair_row["companion_file_id"]),
-                    int(pair_row["primary_file_id"]),
-                )
-        target_unique_ids = [primary_by_companion.get(fid, fid) for fid in unique_ids]
-        target_unique_ids = list(dict.fromkeys(target_unique_ids))
-
-    if target_unique_ids != unique_ids:
-        for id_batch in iter_sqlite_id_batches(connection, target_unique_ids):
-            placeholders = ",".join("?" for _ in id_batch)
-            selected_rows = connection.execute(
-                f"SELECT id, path, preview_path FROM files WHERE id IN ({placeholders})",
-                id_batch,
-            ).fetchall()
-            rows_by_id.update({row["id"]: row for row in selected_rows})
-        rows = [rows_by_id[file_id] for file_id in target_unique_ids if file_id in rows_by_id]
+    rows = _load_export_rows(connection, file_ids, pair_mode=pair_mode)
 
     summary = ExportSummary()
     total_files = len(rows)
