@@ -9,16 +9,21 @@ import pytest
 import shotsieve.learned_iqa as learned_iqa_module
 from shotsieve.db import connect, initialize_database
 from shotsieve.config import parse_extensions
-from shotsieve.learned_iqa import (
+from shotsieve.learned_iqa_catalog import (
     normalize_model_name,
-    normalize_device_target,
-    normalize_score,
-    parse_score_range,
-    resolve_device,
-    runtime_statuses,
-    has_rocm,
     supported_learned_models,
     supported_runtime_targets,
+)
+from shotsieve.learned_iqa_preprocessing import (
+    normalize_score,
+    parse_score_range,
+)
+from shotsieve.learned_iqa_runtime import (
+    LearnedRuntimeUnavailableError,
+    has_rocm,
+    normalize_device_target,
+    resolve_device,
+    runtime_statuses,
 )
 
 
@@ -28,7 +33,7 @@ def _new_module(name: str) -> Any:
     return types.ModuleType(name)
 
 
-def test_learned_iqa_split_runtime_and_catalog_modules_preserve_facade_exports() -> None:
+def test_learned_iqa_split_runtime_and_catalog_modules_expose_core_helpers() -> None:
     from shotsieve import learned_iqa_catalog as catalog_module
     from shotsieve import learned_iqa_runtime as runtime_module
     class NoCudaTorch:
@@ -46,18 +51,15 @@ def test_learned_iqa_split_runtime_and_catalog_modules_preserve_facade_exports()
             def is_available() -> bool:
                 return False
 
-    assert catalog_module.supported_learned_models() == learned_iqa_module.supported_learned_models()
-    assert catalog_module.supported_runtime_targets() == learned_iqa_module.supported_runtime_targets()
+    assert catalog_module.supported_learned_models() == ("topiq_nr", "clipiqa", "qrealign-mini")
+    assert "cpu" in catalog_module.supported_runtime_targets()
     assert runtime_module.resolve_device(
         None,
         torch_module=NoCudaTorch,
         import_module=lambda name: (_ for _ in ()).throw(ImportError(name)),
-    ).runtime == learned_iqa_module.resolve_device(
-        None,
-        torch_module=NoCudaTorch,
-        import_module=lambda name: (_ for _ in ()).throw(ImportError(name)),
-    ).runtime
+    ).runtime == "cpu"
     assert callable(runtime_module.detect_hardware_capabilities)
+    assert callable(learned_iqa_module.detect_hardware_capabilities)
 
 
 def test_cuda_runtime_rejects_a_torch_wheel_without_the_gpu_architecture() -> None:
@@ -116,7 +118,7 @@ def test_cuda_runtime_accepts_ada_with_the_pytorch_sm86_compatibility_range() ->
     assert runtime_module.cuda_runtime_is_usable(fake_torch) is True
 
 
-def test_learned_iqa_split_backend_and_preprocessing_modules_preserve_facade_exports() -> None:
+def test_learned_iqa_split_backend_and_preprocessing_modules_expose_core_helpers() -> None:
     from shotsieve import learned_iqa_backend as backend_module
     from shotsieve import learned_iqa_preprocessing as preprocessing_module
 
@@ -126,8 +128,8 @@ def test_learned_iqa_split_backend_and_preprocessing_modules_preserve_facade_exp
     assert callable(backend_module.build_learned_backend)
     assert callable(backend_module.release_learned_backend)
     assert callable(preprocessing_module.load_batch_tensor)
-    assert preprocessing_module.parse_score_range("~0, ~1") == learned_iqa_module.parse_score_range("~0, ~1")
-    assert preprocessing_module.normalize_score(0.2, score_range="0, 1", lower_better=False) == learned_iqa_module.normalize_score(0.2, score_range="0, 1", lower_better=False)
+    assert preprocessing_module.parse_score_range("~0, ~1") == (0.0, 1.0)
+    assert preprocessing_module.normalize_score(0.2, score_range="0, 1", lower_better=False) == 20.0
 
 
 def test_initialize_backend_enables_cudnn_benchmark_for_cuda_runtime() -> None:
@@ -601,7 +603,7 @@ def test_current_learned_models_and_runtime_resolution() -> None:
     assert normalize_device_target("Intel") == "intel"
     assert resolve_device(None, torch_module=NoCudaTorch, import_module=import_missing).runtime == "cpu"
     assert resolve_device("auto", torch_module=NoCudaTorch, import_module=import_missing).runtime == "cpu"
-    with pytest.raises(learned_iqa_module.LearnedRuntimeUnavailableError, match="runtime 'cuda'"):
+    with pytest.raises(LearnedRuntimeUnavailableError, match="runtime 'cuda'"):
         resolve_device("cuda", torch_module=NoCudaTorch, import_module=import_missing)
     assert resolve_device(None, torch_module=CudaTorch, import_module=import_missing, system_name="Linux").runtime == "cuda"
     assert resolve_device("cpu", torch_module=CudaTorch, import_module=import_missing).runtime == "cpu"
@@ -616,7 +618,7 @@ def test_current_learned_models_and_runtime_resolution() -> None:
     assert amd_result.runtime == "cpu"
     assert amd_result.fallback_reason is not None
     assert "ROCm" in amd_result.fallback_reason
-    with pytest.raises(learned_iqa_module.LearnedRuntimeUnavailableError, match="runtime 'legacy-adapter'"):
+    with pytest.raises(LearnedRuntimeUnavailableError, match="runtime 'legacy-adapter'"):
         resolve_device("legacy-adapter", torch_module=NoCudaTorch, import_module=import_missing, system_name="Windows")
     assert resolve_device("apple", torch_module=MpsTorch, import_module=import_missing, system_name="Darwin").runtime == "mps"
     assert resolve_device("auto", torch_module=MpsTorch, import_module=import_missing, system_name="Darwin").runtime == "mps"

@@ -103,7 +103,7 @@ def _create_test_image(path: Path, *, color: tuple[int, int, int]) -> None:
 
 
 def _frontend_learned_options(*, resource_profile: str | None = None) -> dict[str, object]:
-    from shotsieve.learned_iqa import model_catalog_payload
+    from shotsieve.learned_iqa_catalog import model_catalog_payload
 
     return {
         "pyiqa": "installed",

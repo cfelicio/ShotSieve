@@ -6,8 +6,13 @@ import warnings
 
 import pytest
 import shotsieve.learned_iqa as learned_iqa_module
-from shotsieve.learned_iqa import (
+from shotsieve.learned_iqa_catalog import (
+    is_model_runtime_compatible,
+    runtime_compatible_model_names,
+)
+from shotsieve.learned_iqa_runtime import (
     configure_runtime_noise_controls,
+    ensure_pkg_resources_packaging_compat,
     install_runtime_warning_filters,
 )
 
@@ -239,7 +244,7 @@ def test_pkg_resources_packaging_compat_shim_sets_attribute_when_missing_without
 
     with warnings.catch_warnings(record=True) as captured:
         warnings.simplefilter("always")
-        learned_iqa_module.ensure_pkg_resources_packaging_compat(import_module=fake_import_module)
+        ensure_pkg_resources_packaging_compat(import_module=fake_import_module)
 
     visible_messages = [
         str(entry.message)
@@ -340,7 +345,7 @@ def test_import_pyiqa_runtime_uses_injected_import_module_for_optional_dependenc
 
 def test_qrealign_mini_supports_cpu_and_accelerators() -> None:
     for runtime in ("cpu", "cuda", "rocm", "xpu", "mps"):
-        assert learned_iqa_module.is_model_runtime_compatible(
+        assert is_model_runtime_compatible(
             "qrealign-mini", torch_version="2.6.0", runtime=runtime
         ) is True
 
@@ -412,17 +417,17 @@ def test_runtime_model_discovery_does_not_readvertise_catalog_on_failure(monkeyp
 def test_runtime_compatible_model_names_keeps_qrealign_mini_on_cpu() -> None:
     models = ["topiq_nr", "clipiqa", "qrealign-mini"]
 
-    filtered_cpu = learned_iqa_module.runtime_compatible_model_names(
+    filtered_cpu = runtime_compatible_model_names(
         models,
         torch_version="2.11.0+cpu",
         runtime="cpu",
     )
-    filtered_cuda = learned_iqa_module.runtime_compatible_model_names(
+    filtered_cuda = runtime_compatible_model_names(
         models,
         torch_version="2.13.0+cu126",
         runtime="cuda",
     )
-    filtered_mps = learned_iqa_module.runtime_compatible_model_names(
+    filtered_mps = runtime_compatible_model_names(
         models,
         torch_version="2.13.0",
         runtime="mps",
