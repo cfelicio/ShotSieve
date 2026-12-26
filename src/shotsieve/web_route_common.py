@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import socket
 import sqlite3
 from dataclasses import dataclass
@@ -330,29 +331,41 @@ def _export_result_payload(result: object) -> ExportResultPayload:
 def _optional_payload_float(deps: WebRouteDependencies, value: object, *, name: str) -> float | None:
     if value is None or value == "":
         return None
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be numeric")
     if isinstance(value, (int, float)):
-        return float(value)
+        parsed = float(value)
+        if not math.isfinite(parsed):
+            raise ValueError(f"{name} must be a finite number")
+        return parsed
     if isinstance(value, str):
-        return deps.float_or_none(value)
+        parsed = deps.float_or_none(value)
+        if parsed is not None and not math.isfinite(parsed):
+            raise ValueError(f"{name} must be a finite number")
+        return parsed
     raise ValueError(f"{name} must be numeric")
 
 
-def _optional_payload_int(deps: WebRouteDependencies, value: object, *, name: str) -> int | None:
+def _optional_payload_int(value: object, *, name: str) -> int | None:
     if value is None or value == "":
         return None
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be an integer")
     if isinstance(value, int):
         return value
     if isinstance(value, float):
+        if not math.isfinite(value) or not value.is_integer():
+            raise ValueError(f"{name} must be an integer")
         return int(value)
     if isinstance(value, str):
         try:
             return int(value)
-        except ValueError:
-            return None
+        except ValueError as exc:
+            raise ValueError(f"{name} must be an integer") from exc
     raise ValueError(f"{name} must be an integer")
 
 
-def _optional_payload_string_list(deps: WebRouteDependencies, value: object, *, name: str) -> list[str] | None:
+def _optional_payload_string_list(value: object, *, name: str) -> list[str] | None:
     if value is None or value == "":
         return None
     if isinstance(value, list):
@@ -416,17 +429,17 @@ def _parse_selection_payload(deps: WebRouteDependencies, payload: dict[str, obje
         )
         selection["min_score"] = _optional_payload_float(deps, raw_selection.get("min_score"), name="selection.min_score")
         selection["max_score"] = _optional_payload_float(deps, raw_selection.get("max_score"), name="selection.max_score")
-        selection["formats"] = _optional_payload_string_list(deps, raw_selection.get("formats"), name="selection.formats")
+        selection["formats"] = _optional_payload_string_list(raw_selection.get("formats"), name="selection.formats")
         selection["min_mp"] = _optional_payload_float(deps, raw_selection.get("min_mp"), name="selection.min_mp")
         selection["max_mp"] = _optional_payload_float(deps, raw_selection.get("max_mp"), name="selection.max_mp")
-        selection["min_width"] = _optional_payload_int(deps, raw_selection.get("min_width"), name="selection.min_width")
-        selection["max_width"] = _optional_payload_int(deps, raw_selection.get("max_width"), name="selection.max_width")
-        selection["min_height"] = _optional_payload_int(deps, raw_selection.get("min_height"), name="selection.min_height")
-        selection["max_height"] = _optional_payload_int(deps, raw_selection.get("max_height"), name="selection.max_height")
-        selection["min_edge"] = _optional_payload_int(deps, raw_selection.get("min_edge"), name="selection.min_edge")
-        selection["max_edge"] = _optional_payload_int(deps, raw_selection.get("max_edge"), name="selection.max_edge")
-        selection["min_size"] = _optional_payload_int(deps, raw_selection.get("min_size"), name="selection.min_size")
-        selection["max_size"] = _optional_payload_int(deps, raw_selection.get("max_size"), name="selection.max_size")
+        selection["min_width"] = _optional_payload_int(raw_selection.get("min_width"), name="selection.min_width")
+        selection["max_width"] = _optional_payload_int(raw_selection.get("max_width"), name="selection.max_width")
+        selection["min_height"] = _optional_payload_int(raw_selection.get("min_height"), name="selection.min_height")
+        selection["max_height"] = _optional_payload_int(raw_selection.get("max_height"), name="selection.max_height")
+        selection["min_edge"] = _optional_payload_int(raw_selection.get("min_edge"), name="selection.min_edge")
+        selection["max_edge"] = _optional_payload_int(raw_selection.get("max_edge"), name="selection.max_edge")
+        selection["min_size"] = _optional_payload_int(raw_selection.get("min_size"), name="selection.min_size")
+        selection["max_size"] = _optional_payload_int(raw_selection.get("max_size"), name="selection.max_size")
         selection["metadata"] = deps.required_choice(
             raw_selection.get("metadata") or "all",
             name="selection.metadata",

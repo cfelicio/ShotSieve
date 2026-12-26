@@ -201,10 +201,15 @@ def first_value(params: dict[str, list[str]], key: str, default: str | None = No
 def float_or_none(value: str | None) -> float | None:
     if value is None:
         return None
+    if isinstance(value, bool):
+        raise ValueError("Score filters must be numeric")
     try:
-        return float(value)
-    except ValueError as exc:
+        parsed = float(value)
+    except (TypeError, ValueError) as exc:
         raise ValueError("Score filters must be numeric") from exc
+    if not math.isfinite(parsed):
+        raise ValueError("Score filters must be finite numbers")
+    return parsed
 
 
 def try_parse_http_status(value: object) -> int | None:

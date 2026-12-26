@@ -2,12 +2,23 @@
 from __future__ import annotations
 
 import json
+import math
 from http import HTTPStatus
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from shotsieve.web_route_common import send_bytes, send_json, send_json_error, serve_static
+from shotsieve.web_request import float_or_none
+from shotsieve.web_route_common import (
+    _optional_payload_float,
+    _optional_payload_int,
+    _optional_payload_string_list,
+    send_bytes,
+    send_json,
+    send_json_error,
+    serve_static,
+)
 
 
 class _RecordingWriter:
@@ -142,3 +153,33 @@ def test_response_helpers_reraise_non_disconnect_write_errors() -> None:
 
     with pytest.raises(OSError, match="disk full"):
         send_json(handler, {"ok": True})
+
+
+def test_optional_numeric_payload_helpers_reject_bool_nonfinite_and_invalid_strings() -> None:
+    deps = SimpleNamespace(float_or_none=float_or_none)
+
+    assert float_or_none(None) is None
+    assert float_or_none("12.5") == 12.5
+    for bad in ("nan", "inf", "-inf", "abc"):
+        with pytest.raises(ValueError):
+            float_or_none(bad)
+
+    assert _optional_payload_float(deps, None, name="min_score") is None
+    assert _optional_payload_float(deps, "", name="min_score") is None
+    assert _optional_payload_float(deps, 42, name="min_score") == 42.0
+    assert _optional_payload_float(deps, "12.5", name="min_score") == 12.5
+    for bad in (True, False, math.nan, math.inf, -math.inf, "nan", "inf", "abc", []):
+        with pytest.raises(ValueError):
+            _optional_payload_float(deps, bad, name="min_score")
+
+    assert _optional_payload_int(None, name="min_width") is None
+    assert _optional_payload_int("", name="min_width") is None
+    assert _optional_payload_int(1920, name="min_width") == 1920
+    assert _optional_payload_int(1920.0, name="min_width") == 1920
+    assert _optional_payload_int("1920", name="min_width") == 1920
+    for bad in (True, False, 1.5, math.nan, math.inf, -math.inf, "abc", "12.5", []):
+        with pytest.raises(ValueError, match="must be an integer"):
+            _optional_payload_int(bad, name="min_width")
+
+    assert _optional_payload_string_list("jpg, heic", name="formats") == ["jpg", "heic"]
+    assert _optional_payload_string_list(["jpg", "arw"], name="formats") == ["jpg", "arw"]
