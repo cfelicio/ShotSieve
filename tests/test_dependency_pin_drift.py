@@ -85,7 +85,7 @@ def test_pyproject_dependency_floors_match_qualified_versions() -> None:
     extras = project["optional-dependencies"]
 
     assert _requirements_from_project(metadata["build-system"]["requires"]) == {
-        "setuptools": "84.0.0",
+        "setuptools": "84.1.0",
         "wheel": "0.48.0",
     }
 
