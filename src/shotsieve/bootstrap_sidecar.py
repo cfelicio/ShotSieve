@@ -1507,7 +1507,14 @@ def _install_learned_iqa_sidecar_with_embedded_pip(
         package_results[package_name] = _run_pip_install(package_name)
 
     has_pyiqa_func = path_has_pyiqa
-    pyiqa_return_code = package_results.get("pyiqa", 1)
+    pyiqa_return_code = next(
+        (
+            return_code
+            for package_name, return_code in package_results.items()
+            if _distribution_name(package_name) == "pyiqa"
+        ),
+        1,
+    )
     if pyiqa_return_code != 0 and not has_pyiqa_func(site_packages):
         output_func(
             "Learned IQA installation step 'pyiqa' failed with exit code "
@@ -1517,7 +1524,7 @@ def _install_learned_iqa_sidecar_with_embedded_pip(
         return False
 
     for package_name, return_code in package_results.items():
-        if package_name == "pyiqa" or return_code == 0:
+        if _distribution_name(package_name) == "pyiqa" or return_code == 0:
             continue
         output_func(
             f"Dependency '{package_name}' installation failed with exit code {return_code}. "

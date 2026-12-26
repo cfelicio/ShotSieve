@@ -1236,6 +1236,69 @@ def test_embedded_install_learned_iqa_sidecar_installs_sympy(
     assert "sympy" in flattened
 
 
+def test_embedded_install_learned_iqa_sidecar_reports_actual_pyiqa_exit_code(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    site_packages = tmp_path / "site-packages"
+    messages: list[str] = []
+
+    def fake_pip_main(args):
+        if any(str(arg).startswith("pyiqa==") for arg in args):
+            return 2
+        return 0
+
+    monkeypatch.setattr(sidecar_module, "_load_embedded_pip_main", lambda: fake_pip_main)
+    monkeypatch.setattr(sidecar_module, "_patch_distlib_finder_for_frozen", lambda: None)
+    monkeypatch.setattr(sidecar_module, "_patch_pip_scriptmaker_for_embedded_install", lambda: None)
+    monkeypatch.setattr(sidecar_module, "_learned_iqa_packages_for_runtime", lambda _runtime: ["pyiqa==0.1.16"])
+    monkeypatch.setattr(sidecar_module, "path_has_pyiqa", lambda _path: False)
+
+    installed = sidecar_module._install_learned_iqa_sidecar_with_embedded_pip(
+        runtime="cpu",
+        site_packages=site_packages,
+        output_func=messages.append,
+    )
+
+    assert installed is False
+    assert any("step 'pyiqa' failed with exit code 2" in message for message in messages)
+
+
+def test_embedded_install_learned_iqa_sidecar_skips_pyiqa_in_secondary_dependency_warnings(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    site_packages = tmp_path / "site-packages"
+    messages: list[str] = []
+
+    def fake_pip_main(args):
+        if any(str(arg).startswith("pyiqa==") for arg in args):
+            return 2
+        if any(str(arg).startswith("timm==") for arg in args):
+            return 3
+        return 0
+
+    monkeypatch.setattr(sidecar_module, "_load_embedded_pip_main", lambda: fake_pip_main)
+    monkeypatch.setattr(sidecar_module, "_patch_distlib_finder_for_frozen", lambda: None)
+    monkeypatch.setattr(sidecar_module, "_patch_pip_scriptmaker_for_embedded_install", lambda: None)
+    monkeypatch.setattr(
+        sidecar_module,
+        "_learned_iqa_packages_for_runtime",
+        lambda _runtime: ["pyiqa==0.1.16", "timm==1.0.30"],
+    )
+    monkeypatch.setattr(sidecar_module, "path_has_pyiqa", lambda _path: True)
+
+    installed = sidecar_module._install_learned_iqa_sidecar_with_embedded_pip(
+        runtime="cpu",
+        site_packages=site_packages,
+        output_func=messages.append,
+    )
+
+    assert installed is True
+    assert not any("Dependency 'pyiqa" in message for message in messages)
+    assert any("Dependency 'timm==1.0.30' installation failed with exit code 3" in message for message in messages)
+
+
 def test_patch_distlib_finder_for_frozen_registers_loader_type(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
