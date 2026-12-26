@@ -25,6 +25,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from shotsieve import __version__ as SHOTSIEVE_VERSION
 from shotsieve.dependency_constraints import (
     COMMON_MODEL_REQUIREMENTS,
     PYTORCH_CPU_INDEX_URL,
@@ -159,7 +160,7 @@ def _install_openai_clip_source(site_packages: Path) -> None:
     """Install the pinned pure-Python openai-clip source package in place."""
     request = urllib.request.Request(
         _OPENAI_CLIP_SOURCE_URL,
-        headers={"User-Agent": "ShotSieve-runtime/0.5.1"},
+        headers={"User-Agent": f"ShotSieve-runtime/{SHOTSIEVE_VERSION}"},
     )
     with urllib.request.urlopen(request, timeout=120) as response:
         archive_bytes = response.read()
@@ -523,7 +524,7 @@ def _sidecar_install_lock(site_packages: Path):
             handle = lock_path.open("x", encoding="utf-8")
             handle.write(f"pid={os.getpid()}\n")
             handle.flush()
-        except FileExistsError:
+        except FileExistsError as lock_error:
             # A process killed during a download cannot run the finally block.
             # Reclaim only a lock whose recorded owner is no longer alive;
             # active installs continue to block until the normal timeout.
@@ -543,7 +544,7 @@ def _sidecar_install_lock(site_packages: Path):
             except OSError:
                 pass
             if time.monotonic() >= deadline:
-                raise TimeoutError(f"Timed out waiting for sidecar install lock '{lock_path}'.")
+                raise TimeoutError(f"Timed out waiting for sidecar install lock '{lock_path}'.") from lock_error
             time.sleep(SIDECAR_LOCK_POLL_SECONDS)
     try:
         yield
@@ -834,6 +835,119 @@ def dispatch_sidecar_install_command(argv: list[str] | None = None) -> int | Non
     return 0 if installed else 1
 
 
+def _append_embedded_pip_debug_log(
+    pip_log_path: Path,
+    *,
+    package_name: str,
+    install_args: list[str],
+    return_code: int,
+    stdout_text: str,
+    stderr_text: str,
+    exception_text: str | None,
+) -> None:
+    lines = [
+        f"=== embedded pip install: {package_name} ===",
+        f"args: {' '.join(install_args)}",
+        f"exit_code: {return_code}",
+    ]
+    if stdout_text:
+        lines.extend(["--- stdout ---", stdout_text.rstrip("\n")])
+    if stderr_text:
+        lines.extend(["--- stderr ---", stderr_text.rstrip("\n")])
+    if exception_text:
+        lines.extend(["--- exception ---", exception_text.rstrip("\n")])
+    lines.append("")
+
+    try:
+        with pip_log_path.open("a", encoding="utf-8", errors="replace") as log_file:
+            log_file.write("\n".join(lines))
+    except OSError:
+        pass
+
+
+def _invoke_embedded_pip(
+    pip_main,
+    install_args: list[str],
+    *,
+    pip_log_path: Path,
+    package_label: str,
+) -> int:
+    stdout_buffer = io.StringIO()
+    stderr_buffer = io.StringIO()
+    exception_text: str | None = None
+
+    try:
+        with _suppress_embedded_pip_warnings():
+            with contextlib.redirect_stdout(stdout_buffer), contextlib.redirect_stderr(stderr_buffer):
+                return_code = _coerce_pip_main_return_code(pip_main(install_args))
+    except SystemExit as exc:
+        code = exc.code
+        if isinstance(code, int):
+            return_code = code
+        else:
+            return_code = 0 if code in {None, ""} else 1
+    except Exception:
+        return_code = 1
+        exception_text = traceback.format_exc()
+
+    _append_embedded_pip_debug_log(
+        pip_log_path,
+        package_name=package_label,
+        install_args=install_args,
+        return_code=return_code,
+        stdout_text=stdout_buffer.getvalue(),
+        stderr_text=stderr_buffer.getvalue(),
+        exception_text=exception_text,
+    )
+    return return_code
+
+
+def _resolve_rocm_selector_wheel_override(
+    site_packages: Path,
+    plan: TorchInstallPlan,
+    *,
+    pip_log_path: Path,
+    output_func,
+) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
+    if not (getattr(sys, "frozen", False) and plan.runtime == "rocm"):
+        return plan.packages, ()
+
+    selector_wheel_dir: Path | None = None
+    selector_wheels: list[Path] = []
+    for candidate_dir in _rocm_selector_wheel_candidates(site_packages):
+        candidate_wheels = sorted(candidate_dir.glob("rocm-10.0.0-*.whl"))
+        if candidate_wheels:
+            selector_wheel_dir = candidate_dir
+            selector_wheels = candidate_wheels
+            break
+    if selector_wheel_dir is None or len(selector_wheels) != 1:
+        output_func(
+            "The bundled ROCm 10 selector wheel is missing or ambiguous. "
+            "Reinstall the complete ShotSieve runtime pack before retrying."
+        )
+        _append_embedded_pip_debug_log(
+            pip_log_path,
+            package_name="rocm==10.0.0",
+            install_args=[str(path) for path in _rocm_selector_wheel_candidates(site_packages)],
+            return_code=1,
+            stdout_text="",
+            stderr_text="Expected exactly one bundled rocm-10.0.0-*.whl.",
+            exception_text=None,
+        )
+        return None
+    selector_wheel = selector_wheels[0]
+    torch_packages = tuple(
+        str(selector_wheel) if package == ROCM_SELECTOR_REQUIREMENT else package
+        for package in plan.packages
+    )
+    torch_install_extra_args = (
+        "--find-links",
+        str(selector_wheel_dir),
+        "--only-binary=rocm",
+    )
+    return torch_packages, torch_install_extra_args
+
+
 def _install_torch_sidecar_with_embedded_pip(
     *,
     runtime: str,
@@ -843,14 +957,10 @@ def _install_torch_sidecar_with_embedded_pip(
 ) -> bool | None:
     if not runtime_path_preflight(site_packages, output_func=output_func):
         return False
-    suppress_pip = _suppress_embedded_pip_warnings
-    with suppress_pip():
-        p_distlib = _patch_distlib_finder_for_frozen
-        p_script = _patch_pip_scriptmaker_for_embedded_install
-        p_main = _load_embedded_pip_main
-        p_distlib()
-        p_script()
-        pip_main = p_main()
+    with _suppress_embedded_pip_warnings():
+        _patch_distlib_finder_for_frozen()
+        _patch_pip_scriptmaker_for_embedded_install()
+        pip_main = _load_embedded_pip_main()
     if pip_main is None:
         return None
 
@@ -865,40 +975,11 @@ def _install_torch_sidecar_with_embedded_pip(
     plan = torch_install_plan(target_id=site_packages.name, runtime=runtime)
     staging_dir = _create_sidecar_staging_dir(site_packages.parent)
 
-    def _append_debug_log(
-        *,
-        package_name: str,
-        install_args: list[str],
-        return_code: int,
-        stdout_text: str,
-        stderr_text: str,
-        exception_text: str | None,
-    ) -> None:
-        lines = [
-            f"=== embedded pip install: {package_name} ===",
-            f"args: {' '.join(install_args)}",
-            f"exit_code: {return_code}",
-        ]
-        if stdout_text:
-            lines.extend(["--- stdout ---", stdout_text.rstrip("\n")])
-        if stderr_text:
-            lines.extend(["--- stderr ---", stderr_text.rstrip("\n")])
-        if exception_text:
-            lines.extend(["--- exception ---", exception_text.rstrip("\n")])
-        lines.append("")
-
-        try:
-            with pip_log_path.open("a", encoding="utf-8", errors="replace") as log_file:
-                log_file.write("\n".join(lines))
-        except OSError:
-            pass
-
     def _run_pip_install(
         package_names: tuple[str, ...],
         *,
         extra_args: tuple[str, ...] = (),
     ) -> int:
-        package_label = " ".join(package_names)
         install_args = [
             "install",
             "--disable-pip-version-check",
@@ -914,34 +995,12 @@ def _install_torch_sidecar_with_embedded_pip(
         ]
         if force_reinstall:
             install_args.insert(1, "--force-reinstall")
-
-        stdout_buffer = io.StringIO()
-        stderr_buffer = io.StringIO()
-        exception_text: str | None = None
-
-        try:
-            with suppress_pip():
-                with contextlib.redirect_stdout(stdout_buffer), contextlib.redirect_stderr(stderr_buffer):
-                    return_code = _coerce_pip_main_return_code(pip_main(install_args))
-        except SystemExit as exc:
-            code = exc.code
-            if isinstance(code, int):
-                return_code = code
-            else:
-                return_code = 0 if code in {None, ""} else 1
-        except Exception:
-            return_code = 1
-            exception_text = traceback.format_exc()
-
-        _append_debug_log(
-            package_name=package_label,
-            install_args=install_args,
-            return_code=return_code,
-            stdout_text=stdout_buffer.getvalue(),
-            stderr_text=stderr_buffer.getvalue(),
-            exception_text=exception_text,
+        return _invoke_embedded_pip(
+            pip_main,
+            install_args,
+            pip_log_path=pip_log_path,
+            package_label=" ".join(package_names),
         )
-        return return_code
 
     has_torch_func = path_has_torch
     try:
@@ -955,46 +1014,15 @@ def _install_torch_sidecar_with_embedded_pip(
             ):
                 return True
 
-            torch_packages = plan.packages
-            torch_install_extra_args: tuple[str, ...] = ()
-            if (
-                getattr(sys, "frozen", False)
-                and plan.runtime == "rocm"
-            ):
-                selector_wheel_dir: Path | None = None
-                selector_wheels: list[Path] = []
-                for candidate_dir in _rocm_selector_wheel_candidates(site_packages):
-                    candidate_wheels = sorted(candidate_dir.glob("rocm-10.0.0-*.whl"))
-                    if candidate_wheels:
-                        selector_wheel_dir = candidate_dir
-                        selector_wheels = candidate_wheels
-                        break
-                if selector_wheel_dir is None or len(selector_wheels) != 1:
-                    output_func(
-                        "The bundled ROCm 10 selector wheel is missing or ambiguous. "
-                        "Reinstall the complete ShotSieve runtime pack before retrying."
-                    )
-                    _append_debug_log(
-                        package_name="rocm==10.0.0",
-                        install_args=[str(path) for path in _rocm_selector_wheel_candidates(site_packages)],
-                        return_code=1,
-                        stdout_text="",
-                        stderr_text="Expected exactly one bundled rocm-10.0.0-*.whl.",
-                        exception_text=None,
-                    )
-                    return False
-                selector_wheel = selector_wheels[0]
-                torch_packages = tuple(
-                    str(selector_wheel)
-                    if package == ROCM_SELECTOR_REQUIREMENT
-                    else package
-                    for package in torch_packages
-                )
-                torch_install_extra_args = (
-                    "--find-links",
-                    str(selector_wheel_dir),
-                    "--only-binary=rocm",
-                )
+            resolved_packages = _resolve_rocm_selector_wheel_override(
+                site_packages,
+                plan,
+                pip_log_path=pip_log_path,
+                output_func=output_func,
+            )
+            if resolved_packages is None:
+                return False
+            torch_packages, torch_install_extra_args = resolved_packages
 
             torch_return_code = _run_pip_install(
                 torch_packages,
@@ -1070,7 +1098,7 @@ def install_torch_sidecar(
     )
 
 
-def _learned_iqa_packages_for_runtime(runtime: str) -> list[str]:
+def _learned_iqa_packages_for_runtime(_runtime: str = "") -> list[str]:
     packages = [
         *COMMON_MODEL_REQUIREMENTS,
         "opencv-python-headless",
@@ -1384,14 +1412,10 @@ def _install_learned_iqa_sidecar_with_embedded_pip(
 ) -> bool | None:
     if not runtime_path_preflight(site_packages, output_func=output_func):
         return False
-    suppress_pip = _suppress_embedded_pip_warnings
-    with suppress_pip():
-        p_distlib = _patch_distlib_finder_for_frozen
-        p_script = _patch_pip_scriptmaker_for_embedded_install
-        p_main = _load_embedded_pip_main
-        p_distlib()
-        p_script()
-        pip_main = p_main()
+    with _suppress_embedded_pip_warnings():
+        _patch_distlib_finder_for_frozen()
+        _patch_pip_scriptmaker_for_embedded_install()
+        pip_main = _load_embedded_pip_main()
     if pip_main is None:
         return None
 
@@ -1402,105 +1426,52 @@ def _install_learned_iqa_sidecar_with_embedded_pip(
     except OSError:
         pass
 
-    def _append_debug_log(
-        *,
-        package_name: str,
-        install_args: list[str],
-        return_code: int,
-        stdout_text: str,
-        stderr_text: str,
-        exception_text: str | None,
-    ) -> None:
-        lines = [
-            f"=== embedded pip install: {package_name} ===",
-            f"args: {' '.join(install_args)}",
-            f"exit_code: {return_code}",
-        ]
-        if stdout_text:
-            lines.extend(["--- stdout ---", stdout_text.rstrip("\n")])
-        if stderr_text:
-            lines.extend(["--- stderr ---", stderr_text.rstrip("\n")])
-        if exception_text:
-            lines.extend(["--- exception ---", exception_text.rstrip("\n")])
-        lines.append("")
-
-        try:
-            with pip_log_path.open("a", encoding="utf-8", errors="replace") as log_file:
-                log_file.write("\n".join(lines))
-        except OSError:
-            pass
-
     def _run_pip_install(package_name: str) -> int:
-        install_args = [
-            "install",
-            "--disable-pip-version-check",
-            "--upgrade",
-            "--no-cache-dir",
-        ]
-        install_args.extend(_learned_iqa_install_options(package_name))
-
-        install_args.extend(
-            [
-                "--log",
-                str(pip_log_path),
-                "--target",
-                str(site_packages),
-                package_name,
-            ]
-        )
-        if force_reinstall:
-            install_args.insert(1, "--force-reinstall")
-
-        stdout_buffer = io.StringIO()
-        stderr_buffer = io.StringIO()
-        exception_text: str | None = None
-
         if getattr(sys, "frozen", False) and _distribution_name(package_name) == "openai-clip":
             # Do not send this source-only package through pip in a frozen
             # process: PEP 517 would launch the ShotSieve EXE as its Python
             # interpreter.  The direct installer keeps this one package
             # compatible with the embedded runtime while preserving the
             # normal pip path for development/source installations.
-            install_args = ["install-source-archive", package_name]
+            exception_text: str | None = None
             try:
                 _install_openai_clip_source(site_packages)
                 return_code = 0
             except Exception:
                 return_code = 1
                 exception_text = traceback.format_exc()
-            _append_debug_log(
+            _append_embedded_pip_debug_log(
+                pip_log_path,
                 package_name=package_name,
-                install_args=install_args,
+                install_args=["install-source-archive", package_name],
                 return_code=return_code,
-                stdout_text=stdout_buffer.getvalue(),
-                stderr_text=stderr_buffer.getvalue(),
+                stdout_text="",
+                stderr_text="",
                 exception_text=exception_text,
             )
             return return_code
 
-        try:
-            with suppress_pip():
-                with contextlib.redirect_stdout(stdout_buffer), contextlib.redirect_stderr(stderr_buffer):
-                    return_code = _coerce_pip_main_return_code(pip_main(install_args))
-        except SystemExit as exc:
-            code = exc.code
-            if isinstance(code, int):
-                return_code = code
-            else:
-                return_code = 0 if code in {None, ""} else 1
-        except Exception:
-            return_code = 1
-            exception_text = traceback.format_exc()
+        install_args = [
+            "install",
+            "--disable-pip-version-check",
+            "--upgrade",
+            "--no-cache-dir",
+            *_learned_iqa_install_options(package_name),
+            "--log",
+            str(pip_log_path),
+            "--target",
+            str(site_packages),
+            package_name,
+        ]
+        if force_reinstall:
+            install_args.insert(1, "--force-reinstall")
 
-        _append_debug_log(
-            package_name=package_name,
-            install_args=install_args,
-            return_code=return_code,
-            stdout_text=stdout_buffer.getvalue(),
-            stderr_text=stderr_buffer.getvalue(),
-            exception_text=exception_text,
+        return _invoke_embedded_pip(
+            pip_main,
+            install_args,
+            pip_log_path=pip_log_path,
+            package_label=package_name,
         )
-        return return_code
 
     package_results: dict[str, int] = {}
     for package_name in _learned_iqa_packages_for_runtime(runtime):
