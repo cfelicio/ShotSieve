@@ -3,9 +3,9 @@ from __future__ import annotations
 import platform
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Iterator, Sequence
+from typing import Iterator, Sequence, TypeVar
 
 from shotsieve.config import (
     RAW_CAMERA_EXTENSIONS,
@@ -23,6 +23,29 @@ TEXT_PREFIX_UPPER_BOUND = "\U0010FFFF"
 _SCAN_DIAGNOSTIC_ATTRIBUTE = "_shotsieve_scan_diagnostic"
 _SCAN_DIAGNOSTIC_PERSISTED_ATTRIBUTE = "_shotsieve_scan_diagnostic_persisted"
 _SQLITE_ID_BATCH_SIZE = 500
+_BatchItem = TypeVar("_BatchItem")
+
+
+def _sqlite_variable_batch_size(connection, *, variables_per_item: int = 1) -> int:
+    limit = _SQLITE_ID_BATCH_SIZE
+    getlimit = getattr(connection, "getlimit", None)
+    if callable(getlimit):
+        limit = min(limit, int(getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER)))
+    batch_size = limit // max(1, variables_per_item)
+    if batch_size < 1:
+        raise ValueError("SQLite variable limit must allow at least one item per batch")
+    return batch_size
+
+
+def _iter_sqlite_batches(
+    connection,
+    items: Sequence[_BatchItem],
+    *,
+    variables_per_item: int = 1,
+) -> Iterator[Sequence[_BatchItem]]:
+    batch_size = _sqlite_variable_batch_size(connection, variables_per_item=variables_per_item)
+    for offset in range(0, len(items), batch_size):
+        yield items[offset : offset + batch_size]
 
 
 def iter_sqlite_id_batches(connection, file_ids: Sequence[int]) -> Iterator[Sequence[int]]:
@@ -32,18 +55,7 @@ def iter_sqlite_id_batches(connection, file_ids: Sequence[int]) -> Iterator[Sequ
     and matches the review-selection batch size. Native SQLite connections may
     be configured with a lower limit, so honor it when available.
     """
-    batch_size = _SQLITE_ID_BATCH_SIZE
-    getlimit = getattr(connection, "getlimit", None)
-    if callable(getlimit):
-        batch_size = min(
-            batch_size,
-            int(getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER)),
-        )
-    if batch_size < 1:
-        raise ValueError("SQLite variable limit must allow at least one ID")
-
-    for offset in range(0, len(file_ids), batch_size):
-        yield file_ids[offset : offset + batch_size]
+    yield from _iter_sqlite_batches(connection, file_ids, variables_per_item=1)
 
 
 class _ShotSieveConnection(sqlite3.Connection):
@@ -334,70 +346,183 @@ def reconcile_catalog_pairs(
     if not raw_rows:
         return 0
 
-    newly_linked = 0
-    now_text = datetime.now(timezone.utc).isoformat()
+    raw_candidates: list[tuple[int, list[str]]] = []
+    all_candidate_keys: list[str] = []
+    seen_candidate_keys: set[str] = set()
     for row in raw_rows:
         raw_id = int(row["id"])
-        raw_path = Path(row["path"])
-        candidates = candidate_companion_path_keys(raw_path)
+        candidates = candidate_companion_path_keys(Path(row["path"]))
         if not candidates:
             continue
+        raw_candidates.append((raw_id, candidates))
+        for key in candidates:
+            if key not in seen_candidate_keys:
+                seen_candidate_keys.add(key)
+                all_candidate_keys.append(key)
 
-        placeholders = ",".join("?" for _ in candidates)
-        companion_row = connection.execute(
-            f"SELECT id, path FROM files WHERE path_key IN ({placeholders}) LIMIT 1",
-            tuple(candidates),
-        ).fetchone()
+    if not raw_candidates:
+        return 0
 
-        if companion_row is not None:
-            primary_id = int(companion_row["id"])
-            connection.execute(
-                """
-                INSERT INTO file_pairs(primary_file_id, companion_file_id, pair_type, created_time)
-                VALUES(?, ?, 'raw_pair', ?)
-                ON CONFLICT(primary_file_id, companion_file_id) DO NOTHING
-                """,
-                (primary_id, raw_id, now_text),
-            )
-            _sync_new_pair_metadata(connection, primary_id, raw_id)
-            newly_linked += 1
+    primary_id_by_key: dict[str, int] = {}
+    for key_batch in _iter_sqlite_batches(connection, all_candidate_keys, variables_per_item=1):
+        placeholders = ",".join("?" for _ in key_batch)
+        companion_rows = connection.execute(
+            f"SELECT id, path_key FROM files WHERE path_key IN ({placeholders})",
+            tuple(key_batch),
+        ).fetchall()
+        for companion_row in companion_rows:
+            primary_id_by_key[str(companion_row["path_key"])] = int(companion_row["id"])
 
-    return newly_linked
+    new_pairs: list[tuple[int, int]] = []
+    for raw_id, candidates in raw_candidates:
+        for key in candidates:
+            primary_id = primary_id_by_key.get(key)
+            if primary_id is not None:
+                new_pairs.append((primary_id, raw_id))
+                break
 
+    if not new_pairs:
+        return 0
 
-def _sync_new_pair_metadata(connection, primary_id: int, companion_id: int) -> None:
-    """Mirror existing scores and review_state when a late-added pair member is linked."""
-    for src_id, dst_id in ((primary_id, companion_id), (companion_id, primary_id)):
+    now_text = datetime.now(UTC).isoformat()
+    for pair_batch in _iter_sqlite_batches(connection, new_pairs, variables_per_item=3):
+        values_sql = ", ".join("(?, ?, 'raw_pair', ?)" for _ in pair_batch)
+        batch_params: list[object] = []
+        for primary_id, raw_id in pair_batch:
+            batch_params.extend((primary_id, raw_id, now_text))
         connection.execute(
-            """
-            INSERT OR IGNORE INTO scores (
+            f"""
+            INSERT INTO file_pairs(primary_file_id, companion_file_id, pair_type, created_time)
+            VALUES {values_sql}
+            ON CONFLICT(primary_file_id, companion_file_id) DO NOTHING
+            """,
+            tuple(batch_params),
+        )
+
+    _sync_new_pair_metadata_batch(connection, new_pairs)
+    return len(new_pairs)
+
+
+def _sync_new_pair_metadata_batch(
+    connection,
+    pairs: Sequence[tuple[int, int]],
+) -> None:
+    """Mirror existing scores and review_state when late-added pair members are linked."""
+    if not pairs:
+        return
+
+    all_ids = list(dict.fromkeys(file_id for pair in pairs for file_id in pair))
+    scores_by_file_id: dict[int, sqlite3.Row] = {}
+    review_by_file_id: dict[int, sqlite3.Row] = {}
+    for id_batch in iter_sqlite_id_batches(connection, all_ids):
+        placeholders = ",".join("?" for _ in id_batch)
+        batch_tuple = tuple(id_batch)
+        for row in connection.execute(
+            f"""
+            SELECT
                 file_id, overall_score, learned_backend, learned_raw_score,
                 learned_score_normalized, learned_confidence,
-                source_modified_time, source_size_bytes, preset_name,
-                model_version, image_conversion_version, computed_time
-            )
-            SELECT
-                ?, s.overall_score, s.learned_backend, s.learned_raw_score,
-                s.learned_score_normalized, s.learned_confidence,
-                f.modified_time, f.size_bytes, s.preset_name,
-                s.model_version, s.image_conversion_version, s.computed_time
-              FROM scores s
-              JOIN files f ON f.id = ?
-             WHERE s.file_id = ?
+                preset_name, model_version, image_conversion_version, computed_time
+            FROM scores
+            WHERE file_id IN ({placeholders})
             """,
-            (dst_id, dst_id, src_id),
-        )
-        connection.execute(
-            """
-            INSERT OR IGNORE INTO review_state (
-                file_id, decision_state, delete_marked, export_marked, updated_time
-            )
-            SELECT ?, decision_state, delete_marked, export_marked, updated_time
-              FROM review_state
-             WHERE file_id = ?
+            batch_tuple,
+        ).fetchall():
+            scores_by_file_id[int(row["file_id"])] = row
+        for row in connection.execute(
+            f"""
+            SELECT file_id, decision_state, delete_marked, export_marked, updated_time
+            FROM review_state
+            WHERE file_id IN ({placeholders})
             """,
-            (dst_id, src_id),
-        )
+            batch_tuple,
+        ).fetchall():
+            review_by_file_id[int(row["file_id"])] = row
+
+    score_transfers: list[tuple[int, sqlite3.Row]] = []
+    review_transfers: list[tuple[int, sqlite3.Row]] = []
+    score_target_ids: set[int] = set()
+    for primary_id, companion_id in pairs:
+        for src_id, dst_id in ((primary_id, companion_id), (companion_id, primary_id)):
+            if src_id in scores_by_file_id and dst_id not in scores_by_file_id:
+                score_transfers.append((dst_id, scores_by_file_id[src_id]))
+                score_target_ids.add(dst_id)
+            if src_id in review_by_file_id and dst_id not in review_by_file_id:
+                review_transfers.append((dst_id, review_by_file_id[src_id]))
+
+    if score_transfers:
+        file_meta_by_id: dict[int, tuple[object, object]] = {}
+        for id_batch in iter_sqlite_id_batches(connection, sorted(score_target_ids)):
+            placeholders = ",".join("?" for _ in id_batch)
+            for row in connection.execute(
+                f"SELECT id, modified_time, size_bytes FROM files WHERE id IN ({placeholders})",
+                tuple(id_batch),
+            ).fetchall():
+                file_meta_by_id[int(row["id"])] = (row["modified_time"], row["size_bytes"])
+
+        score_rows_to_insert: list[tuple[object, ...]] = []
+        for dst_id, src_score in score_transfers:
+            file_meta = file_meta_by_id.get(dst_id)
+            if file_meta is None:
+                continue
+            modified_time, size_bytes = file_meta
+            score_rows_to_insert.append((
+                dst_id,
+                src_score["overall_score"],
+                src_score["learned_backend"],
+                src_score["learned_raw_score"],
+                src_score["learned_score_normalized"],
+                src_score["learned_confidence"],
+                modified_time,
+                size_bytes,
+                src_score["preset_name"],
+                src_score["model_version"],
+                src_score["image_conversion_version"],
+                src_score["computed_time"],
+            ))
+        for score_batch in _iter_sqlite_batches(connection, score_rows_to_insert, variables_per_item=12):
+            values_sql = ", ".join("(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)" for _ in score_batch)
+            params: list[object] = []
+            for row_tuple in score_batch:
+                params.extend(row_tuple)
+            connection.execute(
+                f"""
+                INSERT OR IGNORE INTO scores (
+                    file_id, overall_score, learned_backend, learned_raw_score,
+                    learned_score_normalized, learned_confidence,
+                    source_modified_time, source_size_bytes, preset_name,
+                    model_version, image_conversion_version, computed_time
+                )
+                VALUES {values_sql}
+                """,
+                tuple(params),
+            )
+
+    if review_transfers:
+        review_rows_to_insert = [
+            (
+                dst_id,
+                src_review["decision_state"],
+                src_review["delete_marked"],
+                src_review["export_marked"],
+                src_review["updated_time"],
+            )
+            for dst_id, src_review in review_transfers
+        ]
+        for review_batch in _iter_sqlite_batches(connection, review_rows_to_insert, variables_per_item=5):
+            values_sql = ", ".join("(?, ?, ?, ?, ?)" for _ in review_batch)
+            params = []
+            for row_tuple in review_batch:
+                params.extend(row_tuple)
+            connection.execute(
+                f"""
+                INSERT OR IGNORE INTO review_state (
+                    file_id, decision_state, delete_marked, export_marked, updated_time
+                )
+                VALUES {values_sql}
+                """,
+                tuple(params),
+            )
 
 
 def escape_like(value: str) -> str:

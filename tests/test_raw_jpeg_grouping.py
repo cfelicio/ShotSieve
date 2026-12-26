@@ -601,5 +601,93 @@ def test_export_pair_modes_batch_file_pairs_queries_and_preserve_order(tmp_path:
         connection.close()
 
 
+def test_reconcile_catalog_pairs_batches_queries_and_mirrors_metadata(tmp_path: Path) -> None:
+    db_path = tmp_path / "catalog.db"
+    photo_dir = tmp_path / "photos"
+    photo_dir.mkdir()
+    initialize_database(db_path)
+
+    connection = connect(db_path)
+    primary_ids: list[int] = []
+    raw_ids: list[int] = []
+    try:
+        for idx in range(50):
+            jpg = photo_dir / f"IMG_{idx:03d}.jpg"
+            raw = photo_dir / f"IMG_{idx:03d}.arw"
+            jpg.write_bytes(b"JPG")
+            raw.write_bytes(b"RAW_BYTES")
+            pid = int(
+                connection.execute(
+                    "INSERT INTO files(path, path_key, format, size_bytes, modified_time, width, height, scan_status) "
+                    "VALUES(?, ?, 'jpg', 3, 1000.0, 10, 10, 'ready')",
+                    (str(jpg), normalize_resolved_path(jpg)),
+                ).lastrowid
+            )
+            rid = int(
+                connection.execute(
+                    "INSERT INTO files(path, path_key, format, size_bytes, modified_time, width, height, scan_status) "
+                    "VALUES(?, ?, 'arw', 9, 2000.0, 10, 10, 'ready')",
+                    (str(raw), normalize_resolved_path(raw)),
+                ).lastrowid
+            )
+            if idx % 2 == 0:
+                connection.execute(
+                    """
+                    INSERT INTO scores(
+                        file_id, overall_score, learned_backend, learned_raw_score,
+                        learned_score_normalized, learned_confidence, source_modified_time,
+                        source_size_bytes, preset_name, model_version,
+                        image_conversion_version, computed_time
+                    )
+                    VALUES(?, 82.5, 'topiq_nr', 0.825, 82.5, 0.9, 1000.0, 3, 'learned_only', 'v1', 'c1', '2026-01-01T00:00:00Z')
+                    """,
+                    (pid,),
+                )
+                connection.execute(
+                    """
+                    INSERT INTO review_state(file_id, decision_state, delete_marked, export_marked, updated_time)
+                    VALUES(?, 'export', 0, 1, '2026-01-01T00:00:00Z')
+                    """,
+                    (pid,),
+                )
+            primary_ids.append(pid)
+            raw_ids.append(rid)
+        connection.commit()
+
+        traced: list[str] = []
+        connection.set_trace_callback(traced.append)
+        newly_linked = reconcile_catalog_pairs(connection)
+        connection.set_trace_callback(None)
+        connection.commit()
+
+        assert newly_linked == 50
+        # Batched reconciliation issues bounded SQL statements rather than O(N) per-pair queries
+        # (SQLite's review_state trigger re-emits the same INSERT trace string once per row).
+        assert len([stmt for stmt in traced if "WHERE path_key IN" in stmt]) == 1
+        assert len([stmt for stmt in traced if "INSERT INTO file_pairs" in stmt]) == 1
+        assert len([stmt for stmt in traced if "INSERT OR IGNORE INTO scores" in stmt]) == 1
+        assert len(set(traced)) <= 10
+
+        # Spot-check mirrored score & review_state metadata on late-linked RAW companions.
+        mirrored_score = connection.execute(
+            "SELECT overall_score, source_modified_time, source_size_bytes FROM scores WHERE file_id = ?",
+            (raw_ids[0],),
+        ).fetchone()
+        assert mirrored_score is not None
+        assert mirrored_score["overall_score"] == 82.5
+        assert mirrored_score["source_modified_time"] == 2000.0
+        assert mirrored_score["source_size_bytes"] == 9
+
+        mirrored_review = connection.execute(
+            "SELECT decision_state, export_marked FROM review_state WHERE file_id = ?",
+            (raw_ids[0],),
+        ).fetchone()
+        assert mirrored_review is not None
+        assert mirrored_review["decision_state"] == "export"
+        assert int(mirrored_review["export_marked"]) == 1
+    finally:
+        connection.close()
+
+
 
 
