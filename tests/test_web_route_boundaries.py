@@ -14,8 +14,13 @@ from shotsieve.web import _build_route_context, _build_route_dependencies
 
 def test_route_families_do_not_resolve_the_aggregator_through_sys_modules() -> None:
     for module in (web_route_common, web_route_files, web_route_jobs, web_route_review, web_route_scan):
-        assert "_get_web_routes" not in inspect.getsource(module)
-        assert 'sys.modules["shotsieve.web_routes"]' not in inspect.getsource(module)
+        source = inspect.getsource(module)
+        assert "_get_web_routes" not in source
+        assert 'sys.modules["shotsieve.web_routes"]' not in source
+        assert "WebRouteAdapters" not in source
+        assert "route_callback" not in source
+        assert "_shotsieve_route_adapters" not in source
+    assert "web_route_jobs" not in inspect.getsource(web_route_files)
 
 
 def test_route_dependency_views_expose_only_family_dependencies() -> None:

@@ -28,48 +28,30 @@ from shotsieve.web_route_common import (
     _require_root_for_destructive_selection,
     _validate_page_revision,
     _validate_selection_revision,
-    route_callback,
     send_json,
 )
 
 
-def _route(context: WebRouteContext, name: str, fallback: Callable[..., Any]) -> Callable[..., Any]:
-    return route_callback(context, name, fallback)
-
-
-def _start_delete_job(handler: Any, context: WebRouteContext, payload: dict[str, object]) -> None:
-    from shotsieve.web_route_jobs import start_delete_job
-
-    start_delete_job(handler, context, payload)
-
-
-def _start_export_job(handler: Any, context: WebRouteContext, payload: dict[str, object]) -> None:
-    from shotsieve.web_route_jobs import start_export_job
-
-    start_export_job(handler, context, payload)
-
-
 def _handle_filesystem_get_routes(handler: Any, context: WebRouteContext, parsed: Any) -> bool:
     deps = cast(WebRouteDependencies, context.dependency_views.files)
-    emit_json = _route(context, "send_json", send_json)
     if parsed.path == "/api/cache/missing/preview":
         params = parse_qs(parsed.query)
         root = _required_missing_cleanup_root(deps, deps.first_value(params, "root", None))
         with deps.database(context.db_path) as connection:
-            emit_json(
+            send_json(
                 handler,
                 deps.preview_missing_cache_entries(connection, root=root),
             )
         return True
 
     if parsed.path == "/api/fs/roots":
-        emit_json(handler, {"items": deps.filesystem_roots()})
+        send_json(handler, {"items": deps.filesystem_roots()})
         return True
 
     if parsed.path == "/api/fs/list":
         params = parse_qs(parsed.query)
         directory = deps.required_path(deps.first_value(params, "path", None), name="path")
-        emit_json(handler, deps.list_directory(directory))
+        send_json(handler, deps.list_directory(directory))
         return True
 
     return False
@@ -80,12 +62,10 @@ def _handle_media_get_routes(handler: Any, context: WebRouteContext, parsed: Any
         return False
 
     deps = cast(WebRouteDependencies, context.dependency_views.files)
-    resolve_media = _route(context, "resolve_media_request", resolve_media_request)
-    serve_media = _route(context, "serve_media_response", serve_media_response)
     params = parse_qs(parsed.query)
     file_id = deps.required_int(deps.first_value(params, "id", None), name="id", minimum=1)
     variant = "preview" if parsed.path.endswith("preview") else "source"
-    media_result = resolve_media(
+    media_result = resolve_media_request(
         db_path=context.db_path,
         file_id=file_id,
         variant=variant,
@@ -104,7 +84,7 @@ def _handle_media_get_routes(handler: Any, context: WebRouteContext, parsed: Any
     if media_result.path is None:
         handler.send_error(HTTPStatus.NOT_FOUND, "Image not found")
         return True
-    serve_media(
+    serve_media_response(
         handler,
         media_result.path,
         guess_media_type=deps.guess_media_type,
@@ -115,12 +95,10 @@ def _handle_media_get_routes(handler: Any, context: WebRouteContext, parsed: Any
 
 def _handle_file_action_post_routes(handler: Any, context: WebRouteContext, parsed: Any) -> bool:
     deps = cast(WebRouteDependencies, context.dependency_views.files)
-    emit_json = _route(context, "send_json", send_json)
-    resolve_media = _route(context, "resolve_media_request", resolve_media_request)
     if parsed.path == "/api/files/open":
         payload = deps.read_json_body(handler, max_body_size=context.max_request_body_size)
         file_id = deps.required_int(payload.get("file_id"), name="file_id", minimum=1)
-        media_result = resolve_media(
+        media_result = resolve_media_request(
             db_path=context.db_path,
             file_id=file_id,
             variant="source",
@@ -138,17 +116,7 @@ def _handle_file_action_post_routes(handler: Any, context: WebRouteContext, pars
         if media_result.path is None:
             raise ValueError("File not found")
         method = deps.reveal_in_file_manager(media_result.path)
-        emit_json(handler, {"opened": True, "path": str(media_result.path), "method": method})
-        return True
-
-    if parsed.path == "/api/files/delete/start":
-        payload = deps.read_json_body(handler, max_body_size=context.max_request_body_size)
-        _route(context, "start_delete_job", _start_delete_job)(handler, context, payload)
-        return True
-
-    if parsed.path == "/api/files/export/start":
-        payload = deps.read_json_body(handler, max_body_size=context.max_request_body_size)
-        _route(context, "start_export_job", _start_export_job)(handler, context, payload)
+        send_json(handler, {"opened": True, "path": str(media_result.path), "method": method})
         return True
 
     return False
@@ -200,23 +168,17 @@ def _operation_progress_callback(
 
 
 def _parse_bulk_operation_selection(
-    context: WebRouteContext,
     deps: WebRouteDependencies,
     payload: dict[str, object],
 ) -> dict[str, object] | None:
     """Parse the shared selection contract before opening the catalog."""
-    selection = _route(context, "_parse_selection_payload", _parse_selection_payload)(deps, payload)
+    selection = _parse_selection_payload(deps, payload)
     if selection is not None:
-        _route(
-            context,
-            "_require_root_for_destructive_selection",
-            _require_root_for_destructive_selection,
-        )(selection)
+        _require_root_for_destructive_selection(selection)
     return selection
 
 
 def _begin_bulk_selection_snapshot(
-    context: WebRouteContext,
     connection: Any,
     deps: WebRouteDependencies,
     selection: dict[str, object],
@@ -224,11 +186,11 @@ def _begin_bulk_selection_snapshot(
     """Validate and freeze one bulk selection while its snapshot is active."""
     snapshot_active = _begin_consistent_snapshot(connection)
     try:
-        _route(context, "_validate_selection_revision", _validate_selection_revision)(connection, deps, selection)
+        _validate_selection_revision(connection, deps, selection)
         # Materialize the filtered IDs before the first mutation. This keeps
         # delete and export on the same frozen selection and lets a stopped
         # job report later rows as not attempted.
-        batches = list(_route(context, "_frozen_selection_batches", _frozen_selection_batches)(connection, deps, selection))
+        batches = list(_frozen_selection_batches(connection, deps, selection))
     except Exception:
         _finish_consistent_snapshot(connection, active=snapshot_active, success=False)
         raise
@@ -243,7 +205,7 @@ def _execute_delete_request(
     cancel_check: Callable[[], None] | None,
 ) -> DeleteResultPayload:
     deps = cast(WebRouteDependencies, context.dependency_views.files)
-    selection = _parse_bulk_operation_selection(context, deps, payload)
+    selection = _parse_bulk_operation_selection(deps, payload)
     delete_from_disk = deps.coerce_bool(payload.get("delete_from_disk"), default=False)
     group_pairs = (
         bool(selection.get("group_pairs", True))
@@ -251,7 +213,7 @@ def _execute_delete_request(
         else deps.coerce_bool(payload.get("group_pairs"), default=True)
     )
     delete_pair_kwargs: dict[str, object] = {} if group_pairs else {"group_pairs": False}
-    total_hint = _route(context, "_progress_total_hint", _progress_total_hint)(deps, payload)
+    total_hint = _progress_total_hint(deps, payload)
 
     with deps.database(context.db_path) as connection:
         preview_cache_root = deps.get_preview_cache_root(connection, db_path=context.db_path, persist=False)
@@ -259,7 +221,7 @@ def _execute_delete_request(
             file_ids = deps.required_int_list(payload.get("file_ids"), name="file_ids")
             snapshot_active = _begin_consistent_snapshot(connection)
             try:
-                _route(context, "_validate_page_revision", _validate_page_revision)(
+                _validate_page_revision(
                     connection,
                     deps,
                     payload,
@@ -274,12 +236,12 @@ def _execute_delete_request(
                         _append_unprocessed_operation_rows(connection, stopped, file_ids, action="delete", error=exc)
                         attach_file_operation_summary(exc, stopped, cancelled=True)
                         raise
-                result = _route(context, "_delete_result_payload", _delete_result_payload)(deps.delete_files(
+                result = _delete_result_payload(deps.delete_files(
                     connection,
                     file_ids=file_ids,
                     delete_from_disk=delete_from_disk,
                     preview_cache_root=preview_cache_root,
-                    progress_callback=_route(context, "_operation_progress_callback", _operation_progress_callback)(progress_callback, phase="deleting_files", offset=0, total_hint=total),
+                    progress_callback=_operation_progress_callback(progress_callback, phase="deleting_files", offset=0, total_hint=total),
                     cancel_check=cancel_check,
                     **delete_pair_kwargs,
                 ))
@@ -290,7 +252,7 @@ def _execute_delete_request(
                 _finish_consistent_snapshot(connection, active=snapshot_active, success=True)
                 return result
 
-        snapshot_active, batches = _begin_bulk_selection_snapshot(context, connection, deps, selection)
+        snapshot_active, batches = _begin_bulk_selection_snapshot(connection, deps, selection)
         operation_summary = FileOperationSummary(action="delete", delete_from_disk=delete_from_disk)
         delete_result: DeleteResultPayload = {
             "deleted_ids": [],
@@ -320,12 +282,12 @@ def _execute_delete_request(
                         progress_callback(processed_so_far, total_hint or processed_so_far, "deleting_files")
                     continue
                 batch_total = total_hint if total_hint is not None else processed_so_far + len(file_ids)
-                batch_result = _route(context, "_delete_result_payload", _delete_result_payload)(deps.delete_files(
+                batch_result = _delete_result_payload(deps.delete_files(
                     connection,
                     file_ids=pending_ids,
                     delete_from_disk=delete_from_disk,
                     preview_cache_root=preview_cache_root,
-                    progress_callback=_route(context, "_operation_progress_callback", _operation_progress_callback)(progress_callback, phase="deleting_files", offset=processed_so_far, total_hint=batch_total),
+                    progress_callback=_operation_progress_callback(progress_callback, phase="deleting_files", offset=processed_so_far, total_hint=batch_total),
                     cancel_check=cancel_check,
                     **delete_pair_kwargs,
                 ))
@@ -393,7 +355,7 @@ def _execute_export_request(
     cancel_check: Callable[[], None] | None,
 ) -> object:
     deps = cast(WebRouteDependencies, context.dependency_views.files)
-    selection = _parse_bulk_operation_selection(context, deps, payload)
+    selection = _parse_bulk_operation_selection(deps, payload)
     destination = deps.optional_string(payload.get("destination"))
     mode_raw = payload.get("mode")
     mode = (
@@ -410,7 +372,7 @@ def _execute_export_request(
     coerce_bool = getattr(deps, "coerce_bool", None)
     create_destination = coerce_bool(payload.get("create_destination"), default=False) if callable(coerce_bool) else bool(payload.get("create_destination", False))
     phase = "moving_files" if mode == "move" else "exporting_files"
-    total_hint = _route(context, "_progress_total_hint", _progress_total_hint)(deps, payload)
+    total_hint = _progress_total_hint(deps, payload)
     if not destination:
         raise ValueError("destination is required")
 
@@ -420,7 +382,7 @@ def _execute_export_request(
             file_ids = deps.required_int_list(payload.get("file_ids"), name="file_ids")
             snapshot_active = _begin_consistent_snapshot(connection)
             try:
-                _route(context, "_validate_page_revision", _validate_page_revision)(
+                _validate_page_revision(
                     connection,
                     deps,
                     payload,
@@ -442,7 +404,7 @@ def _execute_export_request(
                         destination=destination,
                         mode=mode,
                         preview_cache_root=preview_cache_root,
-                        progress_callback=_route(context, "_operation_progress_callback", _operation_progress_callback)(progress_callback, phase=phase, offset=0, total_hint=total),
+                        progress_callback=_operation_progress_callback(progress_callback, phase=phase, offset=0, total_hint=total),
                         cancel_check=cancel_check,
                         pair_mode=pair_mode,
                         create_destination=create_destination,
@@ -471,7 +433,7 @@ def _execute_export_request(
                 _finish_consistent_snapshot(connection, active=snapshot_active, success=True)
                 return result
 
-        snapshot_active, batches = _begin_bulk_selection_snapshot(context, connection, deps, selection)
+        snapshot_active, batches = _begin_bulk_selection_snapshot(connection, deps, selection)
         operation_summary = FileOperationSummary(action="export")
         contract_enabled = False
         processed_so_far = 0
@@ -500,7 +462,7 @@ def _execute_export_request(
                     destination=destination,
                     mode=mode,
                     preview_cache_root=preview_cache_root,
-                    progress_callback=_route(context, "_operation_progress_callback", _operation_progress_callback)(progress_callback, phase=phase, offset=processed_so_far, total_hint=batch_total),
+                    progress_callback=_operation_progress_callback(progress_callback, phase=phase, offset=processed_so_far, total_hint=batch_total),
                     cancel_check=cancel_check,
                     pair_mode=pair_mode,
                     create_destination=create_destination,
@@ -519,7 +481,7 @@ def _execute_export_request(
                     raw_items = getattr(batch_result, "items", None)
                     if isinstance(raw_items, list):
                         contract_enabled = True
-                        operation_summary.merge_payload(_route(context, "_export_result_payload", _export_result_payload)(batch_result))
+                        operation_summary.merge_payload(_export_result_payload(batch_result))
                     else:
                         operation_summary.copied += int(getattr(batch_result, "copied", 0) or 0)
                         operation_summary.moved += int(getattr(batch_result, "moved", 0) or 0)

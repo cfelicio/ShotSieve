@@ -297,7 +297,7 @@ class TestWebRoutesReviewIntegration:
         assert bad_decision.value.code == HTTPStatus.BAD_REQUEST
 
     def test_cache_post_route_family_rejects_missing_scope(self, tmp_path: Path):
-        from shotsieve import web_routes as route_module
+        from shotsieve import web_route_common, web_route_jobs
 
         def required_choice(value, *, name, choices):
             if value not in choices:
@@ -310,7 +310,7 @@ class TestWebRoutesReviewIntegration:
         )
         from shotsieve.job_registry import JobRegistry
 
-        context = route_module.WebRouteContext(
+        context = web_route_common.WebRouteContext(
             db_path=tmp_path / "shotsieve.db",
             operation_lock=threading.Lock(),
             scan_registry=None,
@@ -325,7 +325,7 @@ class TestWebRoutesReviewIntegration:
         handler = SimpleNamespace(path="/api/cache/clear/start", headers={"Content-Length": "20"})
 
         with pytest.raises(ValueError, match="scope must be one of: scores, review, all"):
-            route_module._handle_cache_post_routes(handler, context, urlparse(handler.path))
+            web_route_jobs._handle_cache_post_routes(handler, context, urlparse(handler.path))
 
     def test_analysis_diagnostics_route_returns_unscored_files_in_requested_root(self, test_server):
         base_url, db_path, tmp_path = test_server

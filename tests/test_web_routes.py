@@ -41,7 +41,7 @@ def _captured_events(store: dict[str, object]) -> list[tuple[str, object]]:
 
 def test_route_shape_helpers_normalize_scan_compare_and_selection_payloads(tmp_path: Path) -> None:
     from shotsieve import web_request as request_module
-    from shotsieve import web_routes as route_module
+    from shotsieve import web_route_common as route_common
 
     photo_root = tmp_path / "photos"
     photo_root.mkdir()
@@ -57,14 +57,14 @@ def test_route_shape_helpers_normalize_scan_compare_and_selection_payloads(tmp_p
         default_batch_size=8,
     )
 
-    assert route_module._scan_request_roots(scan_request) == [photo_root.resolve()]
-    assert route_module._scan_request_offset(scan_request) == 2
-    assert route_module._scan_request_total_hint(scan_request) == 7
+    assert route_common._scan_request_roots(scan_request) == [photo_root.resolve()]
+    assert route_common._scan_request_offset(scan_request) == 2
+    assert route_common._scan_request_total_hint(scan_request) == 7
     assert scan_request["preview_mode"] == "high-quality"
     assert scan_request["max_decode_pixels"] == 200_000_000
-    assert route_module._compare_request_models(compare_request) == ["topiq_nr", "clipiqa"]
+    assert route_common._compare_request_models(compare_request) == ["topiq_nr", "clipiqa"]
     assert compare_request["max_decode_pixels"] == 200_000_000
-    assert route_module._selection_excluded_ids({"exclude_file_ids": [1, 2]}) == {1, 2}
+    assert route_common._selection_excluded_ids({"exclude_file_ids": [1, 2]}) == {1, 2}
 
 
 def test_decode_budget_request_accepts_custom_megapixels_and_rejects_unsafe_values() -> None:
@@ -102,16 +102,16 @@ def test_compare_request_rejects_unknown_model_names() -> None:
 
 
 def test_route_result_helpers_normalize_delete_and_export_payloads() -> None:
-    from shotsieve import web_routes as route_module
+    from shotsieve import web_route_common as route_common
 
-    delete_result = route_module._delete_result_payload({
+    delete_result = route_common._delete_result_payload({
         "deleted_ids": [11, 12],
         "deleted_count": 2,
         "failed": [],
         "failed_count": 0,
         "delete_from_disk": True,
     })
-    export_result = route_module._export_result_payload(
+    export_result = route_common._export_result_payload(
         SimpleNamespace(copied=3, moved=1, failed=["oops"])
     )
 
@@ -151,7 +151,7 @@ def test_reveal_in_file_manager_uses_windows_explorer_select(monkeypatch, tmp_pa
 
 class TestRouteHandling:
     def test_files_open_route_reveals_source_path_in_file_manager(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-        from shotsieve import web_routes as route_module
+        from shotsieve import web_route_common, web_route_files
 
         captured: dict[str, object] = {}
         source_path = (tmp_path / "photos" / "sample.nef").resolve()
@@ -161,9 +161,9 @@ class TestRouteHandling:
         def fake_send_json(_handler, payload: object) -> None:
             captured["payload"] = payload
 
-        monkeypatch.setattr(route_module, "send_json", fake_send_json)
+        monkeypatch.setattr(web_route_files, "send_json", fake_send_json)
         monkeypatch.setattr(
-            route_module,
+            web_route_files,
             "resolve_media_request",
             lambda **_kwargs: SimpleNamespace(path=source_path, error_status=None, error_message=None),
         )
@@ -183,7 +183,7 @@ class TestRouteHandling:
             guess_media_type=lambda _name: (None, None),
             reveal_in_file_manager=fake_reveal_in_file_manager,
         )
-        context = route_module.WebRouteContext(
+        context = web_route_common.WebRouteContext(
             db_path=tmp_path / "shotsieve.db",
             operation_lock=threading.Lock(),
             scan_registry=None,
@@ -196,7 +196,7 @@ class TestRouteHandling:
         )
         handler = SimpleNamespace(path="/api/files/open", headers={"Content-Length": "20"})
 
-        handled = route_module._handle_file_action_post_routes(handler, context, urlparse(handler.path))
+        handled = web_route_files._handle_file_action_post_routes(handler, context, urlparse(handler.path))
 
         assert handled is True
         assert captured["revealed"] == source_path
@@ -208,7 +208,7 @@ class TestRouteHandling:
 
     def test_handle_job_result_keeps_completed_summary_after_socket_write_failure(self):
         from shotsieve.job_registry import JobRegistry
-        from shotsieve import web_routes as route_module
+        from shotsieve import web_route_jobs
 
         registry = JobRegistry(max_jobs=10)
         job_id = registry.create(initial_progress={"files_processed": 0, "files_total": 1})
@@ -250,7 +250,7 @@ class TestRouteHandling:
             wfile=BrokenPipeWriter(),
         )
 
-        route_module.handle_job_result(broken_handler, registry, label="Score")
+        web_route_jobs.handle_job_result(broken_handler, registry, label="Score")
 
         status_payload = registry.status(job_id)
         assert broken_handler.status_codes == [HTTPStatus.OK]
@@ -265,7 +265,7 @@ class TestRouteHandling:
             wfile=retry_body,
         )
 
-        route_module.handle_job_result(retry_handler, registry, label="Score")
+        web_route_jobs.handle_job_result(retry_handler, registry, label="Score")
 
         assert retry_handler.error_calls == []
         assert json.loads(retry_body.getvalue().decode("utf-8")) == summary
@@ -430,7 +430,7 @@ class TestRouteHandling:
             assert exc_info.value.code == HTTPStatus.SERVICE_UNAVAILABLE
 
     def test_review_batch_route_accepts_review_browser_selection_payload(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-        from shotsieve import web_routes as route_module
+        from shotsieve import web_route_common, web_route_review
 
         captured: dict[str, object] = {}
         connection = object()
@@ -455,7 +455,7 @@ class TestRouteHandling:
             _captured_list(captured, "updated_batches").append(list(kwargs["file_ids"]))
             return len(kwargs["file_ids"])
 
-        monkeypatch.setattr(route_module, "send_json", fake_send_json)
+        monkeypatch.setattr(web_route_review, "send_json", fake_send_json)
 
         deps = SimpleNamespace(
             read_json_body=lambda _handler, *, max_body_size: {
@@ -484,7 +484,7 @@ class TestRouteHandling:
             update_review_state_batch=fake_update_review_state_batch,
             utc_now=lambda: "2026-04-22T00:00:00+00:00",
         )
-        context = route_module.WebRouteContext(
+        context = web_route_common.WebRouteContext(
             db_path=tmp_path / "shotsieve.db",
             operation_lock=threading.Lock(),
             scan_registry=None,
@@ -497,14 +497,14 @@ class TestRouteHandling:
         )
         handler = SimpleNamespace(path="/api/review/batch", headers={"Content-Length": "20"})
 
-        handled = route_module._handle_review_post_routes(handler, context, urlparse(handler.path))
+        handled = web_route_review._handle_review_post_routes(handler, context, urlparse(handler.path))
 
         assert handled is True
         assert captured["updated_batches"] == [[101, 102], [103]]
         assert captured["payload"] == {"updated": 3}
 
     def test_review_batch_route_excludes_unchecked_ids_from_selection_payload(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-        from shotsieve import web_routes as route_module
+        from shotsieve import web_route_common, web_route_review
 
         captured: dict[str, object] = {}
         connection = object()
@@ -528,7 +528,7 @@ class TestRouteHandling:
             _captured_list(captured, "updated_batches").append(list(kwargs["file_ids"]))
             return len(kwargs["file_ids"])
 
-        monkeypatch.setattr(route_module, "send_json", fake_send_json)
+        monkeypatch.setattr(web_route_review, "send_json", fake_send_json)
 
         deps = SimpleNamespace(
             read_json_body=lambda _handler, *, max_body_size: {
@@ -553,7 +553,7 @@ class TestRouteHandling:
             update_review_state_batch=fake_update_review_state_batch,
             utc_now=lambda: "2026-04-22T00:00:00+00:00",
         )
-        context = route_module.WebRouteContext(
+        context = web_route_common.WebRouteContext(
             db_path=tmp_path / "shotsieve.db",
             operation_lock=threading.Lock(),
             scan_registry=None,
@@ -566,7 +566,7 @@ class TestRouteHandling:
         )
         handler = SimpleNamespace(path="/api/review/batch", headers={"Content-Length": "20"})
 
-        handled = route_module._handle_review_post_routes(handler, context, urlparse(handler.path))
+        handled = web_route_review._handle_review_post_routes(handler, context, urlparse(handler.path))
 
         assert handled is True
         assert captured["updated_batches"] == [[101], [103]]
@@ -574,7 +574,7 @@ class TestRouteHandling:
 
     def test_review_batch_route_allows_empty_exclude_ids_list(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         from shotsieve import web_request as request_module
-        from shotsieve import web_routes as route_module
+        from shotsieve import web_route_common, web_route_review
 
         captured: dict[str, object] = {}
         connection = object()
@@ -598,7 +598,7 @@ class TestRouteHandling:
             _captured_list(captured, "updated_batches").append(list(kwargs["file_ids"]))
             return len(kwargs["file_ids"])
 
-        monkeypatch.setattr(route_module, "send_json", fake_send_json)
+        monkeypatch.setattr(web_route_review, "send_json", fake_send_json)
 
         deps = SimpleNamespace(
             read_json_body=lambda _handler, *, max_body_size: {
@@ -623,7 +623,7 @@ class TestRouteHandling:
             update_review_state_batch=fake_update_review_state_batch,
             utc_now=lambda: "2026-04-22T00:00:00+00:00",
         )
-        context = route_module.WebRouteContext(
+        context = web_route_common.WebRouteContext(
             db_path=tmp_path / "shotsieve.db",
             operation_lock=threading.Lock(),
             scan_registry=None,
@@ -636,14 +636,14 @@ class TestRouteHandling:
         )
         handler = SimpleNamespace(path="/api/review/batch", headers={"Content-Length": "20"})
 
-        handled = route_module._handle_review_post_routes(handler, context, urlparse(handler.path))
+        handled = web_route_review._handle_review_post_routes(handler, context, urlparse(handler.path))
 
         assert handled is True
         assert captured["updated_batches"] == [[101, 102], [103]]
         assert captured["payload"] == {"updated": 3}
 
     def test_review_batch_route_materializes_selection_before_mutation(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-        from shotsieve import web_routes as route_module
+        from shotsieve import web_route_common, web_route_review
 
         captured: dict[str, object] = {"events": []}
 
@@ -680,7 +680,7 @@ class TestRouteHandling:
             _captured_events(captured).append(("update", list(kwargs["file_ids"])))
             return len(kwargs["file_ids"])
 
-        monkeypatch.setattr(route_module, "send_json", fake_send_json)
+        monkeypatch.setattr(web_route_review, "send_json", fake_send_json)
 
         deps = SimpleNamespace(
             read_json_body=lambda _handler, *, max_body_size: {
@@ -704,7 +704,7 @@ class TestRouteHandling:
             update_review_state_batch=fake_update_review_state_batch,
             utc_now=lambda: "2026-04-22T00:00:00+00:00",
         )
-        context = route_module.WebRouteContext(
+        context = web_route_common.WebRouteContext(
             db_path=tmp_path / "shotsieve.db",
             operation_lock=threading.Lock(),
             scan_registry=None,
@@ -717,7 +717,7 @@ class TestRouteHandling:
         )
         handler = SimpleNamespace(path="/api/review/batch", headers={"Content-Length": "20"})
 
-        handled = route_module._handle_review_post_routes(handler, context, urlparse(handler.path))
+        handled = web_route_review._handle_review_post_routes(handler, context, urlparse(handler.path))
 
         assert handled is True
         assert captured["payload"] == {"updated": 3}

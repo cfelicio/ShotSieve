@@ -6,7 +6,7 @@ import sqlite3
 from dataclasses import dataclass
 from http import HTTPStatus
 from pathlib import Path
-from typing import Any, Callable, Mapping, NotRequired, TypedDict
+from typing import Any, Callable, NotRequired, TypedDict
 
 from shotsieve.job_registry import JobRegistry
 from shotsieve.models import FileOperationSummary
@@ -118,35 +118,6 @@ class WebRouteDependencies:
     default_batch_size: Callable[[], int]
     thread_factory: Callable[..., Any]
     prepare_model: Callable[..., dict[str, object]] | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class WebRouteAdapters:
-    """Explicit callbacks supplied by the route aggregator.
-
-    Route-family modules use their local implementation as the fallback.  The
-    aggregator supplies this small callback map when it needs to preserve the
-    historical monkeypatch seams on ``shotsieve.web_routes`` without creating
-    a module-import back-reference from a route family to the aggregator.
-    """
-
-    callbacks: Mapping[str, Callable[..., Any]]
-
-    def get(self, name: str, fallback: Callable[..., Any]) -> Callable[..., Any]:
-        callback = self.callbacks.get(name)
-        return callback if callback is not None else fallback
-
-
-_DEFAULT_ROUTE_ADAPTERS: WebRouteAdapters | None = None
-
-
-def set_default_route_adapters(adapters: WebRouteAdapters) -> None:
-    global _DEFAULT_ROUTE_ADAPTERS
-    _DEFAULT_ROUTE_ADAPTERS = adapters
-
-
-def get_default_route_adapters() -> WebRouteAdapters | None:
-    return _DEFAULT_ROUTE_ADAPTERS
 
 
 @dataclass(frozen=True, slots=True)
@@ -270,20 +241,10 @@ class WebRouteContext:
     dependencies: object
     operation_registry: JobRegistry | None = None
     model_registry: JobRegistry | None = None
-    route_adapters: WebRouteAdapters | None = None
 
     @property
     def dependency_views(self) -> WebRouteDependencyViews:
         return build_route_dependency_views(self.dependencies)
-
-
-def route_callback(
-    context: WebRouteContext,
-    name: str,
-    fallback: Callable[..., Any],
-) -> Callable[..., Any]:
-    adapters = context.route_adapters or _DEFAULT_ROUTE_ADAPTERS
-    return adapters.get(name, fallback) if adapters is not None else fallback
 
 
 def _require_registry(registry: JobRegistry | None, *, label: str) -> JobRegistry:

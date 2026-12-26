@@ -18,7 +18,7 @@ def _captured_list(store: dict[str, object], key: str) -> list[object]:
 
 
 def test_cache_post_route_family_rejects_missing_scope(tmp_path: Path):
-    from shotsieve import web_routes as route_module
+    from shotsieve import web_route_common, web_route_jobs
     from shotsieve.job_registry import JobRegistry
 
     def required_choice(value, *, name, choices):
@@ -30,7 +30,7 @@ def test_cache_post_route_family_rejects_missing_scope(tmp_path: Path):
         read_json_body=lambda _handler, *, max_body_size: {"scope": "missing"},
         required_choice=required_choice,
     )
-    context = route_module.WebRouteContext(
+    context = web_route_common.WebRouteContext(
         db_path=tmp_path / "shotsieve.db",
         operation_lock=threading.Lock(),
         scan_registry=None,
@@ -45,11 +45,11 @@ def test_cache_post_route_family_rejects_missing_scope(tmp_path: Path):
     handler = SimpleNamespace(path="/api/cache/clear/start", headers={"Content-Length": "20"})
 
     with pytest.raises(ValueError, match="scope must be one of: scores, review, all"):
-        route_module._handle_cache_post_routes(handler, context, urlparse(handler.path))
+        web_route_jobs._handle_cache_post_routes(handler, context, urlparse(handler.path))
 
 
 def test_missing_cache_preview_route_is_root_scoped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    from shotsieve import web_routes as route_module
+    from shotsieve import web_route_common, web_route_files
 
     captured: dict[str, object] = {}
 
@@ -67,14 +67,14 @@ def test_missing_cache_preview_route_is_root_scoped(tmp_path: Path, monkeypatch:
         captured["root"] = root
         return {"status": "empty", "root": str(root), "candidate_count": 0}
 
-    monkeypatch.setattr(route_module, "send_json", fake_send_json)
+    monkeypatch.setattr(web_route_files, "send_json", fake_send_json)
     deps = SimpleNamespace(
         first_value=lambda params, key, default: params.get(key, [default])[0],
         optional_string=lambda value: value if isinstance(value, str) else None,
         database=lambda _path: _DatabaseContext(),
         preview_missing_cache_entries=fake_preview,
     )
-    context = route_module.WebRouteContext(
+    context = web_route_common.WebRouteContext(
         db_path=tmp_path / "shotsieve.db",
         operation_lock=threading.Lock(),
         scan_registry=None,
@@ -90,7 +90,7 @@ def test_missing_cache_preview_route_is_root_scoped(tmp_path: Path, monkeypatch:
         headers={},
     )
 
-    handled = route_module._handle_filesystem_get_routes(handler, context, urlparse(handler.path))
+    handled = web_route_files._handle_filesystem_get_routes(handler, context, urlparse(handler.path))
 
     assert handled is True
     assert captured["root"] == tmp_path.resolve()
@@ -98,7 +98,7 @@ def test_missing_cache_preview_route_is_root_scoped(tmp_path: Path, monkeypatch:
 
 
 def test_missing_cache_apply_route_passes_confirmation_token_and_ids(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    from shotsieve import web_routes as route_module
+    from shotsieve import web_route_common, web_route_jobs
 
     captured: dict[str, object] = {}
 
@@ -110,8 +110,8 @@ def test_missing_cache_apply_route_passes_confirmation_token_and_ids(tmp_path: P
         captured["payload"] = payload
         return {"status": "applied", "removed_count": 2}
 
-    monkeypatch.setattr(route_module, "send_json", fake_send_json)
-    monkeypatch.setattr(route_module, "_execute_missing_cache_apply_request", fake_apply)
+    monkeypatch.setattr(web_route_jobs, "send_json", fake_send_json)
+    monkeypatch.setattr(web_route_jobs, "_execute_missing_cache_apply_request", fake_apply)
     deps = SimpleNamespace(
         read_json_body=lambda _handler, *, max_body_size: {
             "root": str(tmp_path),
@@ -119,7 +119,7 @@ def test_missing_cache_apply_route_passes_confirmation_token_and_ids(tmp_path: P
             "candidate_ids": [4, 9],
         },
     )
-    context = route_module.WebRouteContext(
+    context = web_route_common.WebRouteContext(
         db_path=tmp_path / "shotsieve.db",
         operation_lock=threading.Lock(),
         scan_registry=None,
@@ -132,7 +132,7 @@ def test_missing_cache_apply_route_passes_confirmation_token_and_ids(tmp_path: P
     )
     handler = SimpleNamespace(path="/api/cache/missing/apply", headers={})
 
-    handled = route_module._handle_cache_post_routes(handler, context, urlparse(handler.path))
+    handled = web_route_jobs._handle_cache_post_routes(handler, context, urlparse(handler.path))
 
     assert handled is True
     assert captured["context"] is context
@@ -144,8 +144,8 @@ def test_missing_cache_apply_route_passes_confirmation_token_and_ids(tmp_path: P
     assert captured["response"] == {"status": "applied", "removed_count": 2}
 
 
-def test_files_delete_route_accepts_review_state_selection_payload(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    from shotsieve import web_routes as route_module
+def test_files_delete_route_accepts_review_state_selection_payload(tmp_path: Path):
+    from shotsieve import web_route_common, web_route_files
 
     captured: dict[str, object] = {}
     connection = object()
@@ -157,9 +157,6 @@ def test_files_delete_route_accepts_review_state_selection_payload(tmp_path: Pat
 
         def __exit__(self, exc_type, exc, tb):
             return False
-
-    def fake_send_json(_handler, payload: object) -> None:
-        captured["payload"] = payload
 
     batches = [[11, 12], [13], []]
 
@@ -177,8 +174,6 @@ def test_files_delete_route_accepts_review_state_selection_payload(tmp_path: Pat
             "failed_count": 0,
             "delete_from_disk": kwargs["delete_from_disk"],
         }
-
-    monkeypatch.setattr(route_module, "send_json", fake_send_json)
 
     deps = SimpleNamespace(
         read_json_body=lambda _handler, *, max_body_size: {
@@ -200,7 +195,7 @@ def test_files_delete_route_accepts_review_state_selection_payload(tmp_path: Pat
         get_preview_cache_root=lambda _connection, *, db_path, persist: preview_root,
         delete_files=fake_delete_files,
     )
-    context = route_module.WebRouteContext(
+    context = web_route_common.WebRouteContext(
         db_path=tmp_path / "shotsieve.db",
         operation_lock=threading.Lock(),
         scan_registry=None,
@@ -211,7 +206,7 @@ def test_files_delete_route_accepts_review_state_selection_payload(tmp_path: Pat
         media_mime_fallbacks={},
         dependencies=deps,
     )
-    result = route_module._execute_delete_request(
+    result = web_route_files._execute_delete_request(
         context,
         deps.read_json_body(None, max_body_size=1024),
         progress_callback=None,
@@ -229,7 +224,7 @@ def test_files_delete_route_accepts_review_state_selection_payload(tmp_path: Pat
 
 
 def test_files_delete_route_rejects_review_state_selection_without_root(tmp_path: Path):
-    from shotsieve import web_routes as route_module
+    from shotsieve import web_route_common, web_route_files
 
     deps = SimpleNamespace(
         read_json_body=lambda _handler, *, max_body_size: {
@@ -250,7 +245,7 @@ def test_files_delete_route_rejects_review_state_selection_without_root(tmp_path
         get_preview_cache_root=lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("preview cache should not be queried after invalid selection")),
         delete_files=lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("delete_files should not be called after invalid selection")),
     )
-    context = route_module.WebRouteContext(
+    context = web_route_common.WebRouteContext(
         db_path=tmp_path / "shotsieve.db",
         operation_lock=threading.Lock(),
         scan_registry=None,
@@ -263,7 +258,7 @@ def test_files_delete_route_rejects_review_state_selection_without_root(tmp_path
     )
 
     with pytest.raises(ValueError, match="selection.root is required"):
-        route_module._execute_delete_request(
+        web_route_files._execute_delete_request(
             context,
             deps.read_json_body(None, max_body_size=1024),
             progress_callback=None,
@@ -271,8 +266,8 @@ def test_files_delete_route_rejects_review_state_selection_without_root(tmp_path
         )
 
 
-def test_files_export_route_accepts_review_browser_selection_payload(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    from shotsieve import web_routes as route_module
+def test_files_export_route_accepts_review_browser_selection_payload(tmp_path: Path):
+    from shotsieve import web_route_common, web_route_files
 
     captured: dict[str, object] = {}
     connection = object()
@@ -285,9 +280,6 @@ def test_files_export_route_accepts_review_browser_selection_payload(tmp_path: P
         def __exit__(self, exc_type, exc, tb):
             return False
 
-    def fake_send_json(_handler, payload: object) -> None:
-        captured["payload"] = payload
-
     batches = [[21, 22], [23], []]
 
     def fake_list_review_browser_file_ids(_connection, **kwargs):
@@ -298,8 +290,6 @@ def test_files_export_route_accepts_review_browser_selection_payload(tmp_path: P
         _captured_list(captured, "export_batches").append(list(kwargs["file_ids"]))
         ids = list(kwargs["file_ids"])
         return SimpleNamespace(copied=len(ids), moved=0, failed=[])
-
-    monkeypatch.setattr(route_module, "send_json", fake_send_json)
 
     deps = SimpleNamespace(
         read_json_body=lambda _handler, *, max_body_size: {
@@ -323,7 +313,7 @@ def test_files_export_route_accepts_review_browser_selection_payload(tmp_path: P
         get_preview_cache_root=lambda _connection, *, db_path, persist: preview_root,
         export_files=fake_export_files,
     )
-    context = route_module.WebRouteContext(
+    context = web_route_common.WebRouteContext(
         db_path=tmp_path / "shotsieve.db",
         operation_lock=threading.Lock(),
         scan_registry=None,
@@ -334,7 +324,7 @@ def test_files_export_route_accepts_review_browser_selection_payload(tmp_path: P
         media_mime_fallbacks={},
         dependencies=deps,
     )
-    result = route_module._execute_export_request(
+    result = web_route_files._execute_export_request(
         context,
         deps.read_json_body(None, max_body_size=1024),
         progress_callback=None,
@@ -342,11 +332,11 @@ def test_files_export_route_accepts_review_browser_selection_payload(tmp_path: P
     )
 
     assert captured["export_batches"] == [[21, 22], [23]]
-    assert route_module._export_result_payload(result) == {"copied": 3, "moved": 0, "failed": []}
+    assert web_route_common._export_result_payload(result) == {"copied": 3, "moved": 0, "failed": []}
 
 
 def test_files_export_direct_failure_retains_unprocessed_ids(tmp_path: Path):
-    from shotsieve import web_routes as route_module
+    from shotsieve import web_route_common, web_route_files
 
     connection = object()
 
@@ -370,7 +360,7 @@ def test_files_export_direct_failure_retains_unprocessed_ids(tmp_path: Path):
         get_preview_cache_root=lambda _connection, *, db_path, persist: tmp_path / "previews",
         export_files=fail_export_files,
     )
-    context = route_module.WebRouteContext(
+    context = web_route_common.WebRouteContext(
         db_path=tmp_path / "shotsieve.db",
         operation_lock=threading.Lock(),
         scan_registry=None,
@@ -383,7 +373,7 @@ def test_files_export_direct_failure_retains_unprocessed_ids(tmp_path: Path):
     )
 
     with pytest.raises(ValueError, match="Destination directory cannot be accessed") as exc_info:
-        route_module._execute_export_request(
+        web_route_files._execute_export_request(
             context,
             {
                 "file_ids": [7, 8],
@@ -405,7 +395,7 @@ def test_files_export_direct_failure_retains_unprocessed_ids(tmp_path: Path):
 def test_files_export_bulk_failure_retains_current_and_later_batch_ids(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    from shotsieve import web_routes as route_module
+    from shotsieve import web_route_common, web_route_files
     from shotsieve.models import FileOperationResult, FileOperationSummary, attach_file_operation_summary
 
     connection = object()
@@ -470,7 +460,7 @@ def test_files_export_bulk_failure_retains_current_and_later_batch_ids(
         get_preview_cache_root=lambda _connection, *, db_path, persist: tmp_path / "previews",
         export_files=fake_export_files,
     )
-    context = route_module.WebRouteContext(
+    context = web_route_common.WebRouteContext(
         db_path=tmp_path / "shotsieve.db",
         operation_lock=threading.Lock(),
         scan_registry=None,
@@ -483,7 +473,7 @@ def test_files_export_bulk_failure_retains_current_and_later_batch_ids(
     )
 
     with pytest.raises(RuntimeError, match="simulated batch failure") as exc_info:
-        route_module._execute_export_request(
+        web_route_files._execute_export_request(
             context,
             {
                 "selection": {
@@ -506,10 +496,9 @@ def test_files_export_bulk_failure_retains_current_and_later_batch_ids(
     assert summary["unprocessed_count"] == 1
 
 
-def test_files_delete_route_accepts_file_ids_with_matching_page_revision(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    from shotsieve import web_routes as route_module
+def test_files_delete_route_accepts_file_ids_with_matching_page_revision(tmp_path: Path):
+    from shotsieve import web_route_common, web_route_files
 
-    captured: dict[str, object] = {}
     connection = object()
     preview_root = (tmp_path / "previews").resolve()
 
@@ -520,9 +509,6 @@ def test_files_delete_route_accepts_file_ids_with_matching_page_revision(tmp_pat
         def __exit__(self, exc_type, exc, tb):
             return False
 
-    def fake_send_json(_handler, payload: object) -> None:
-        captured["payload"] = payload
-
     def fake_delete_files(_connection, **kwargs):
         ids = list(kwargs["file_ids"])
         return {
@@ -532,8 +518,6 @@ def test_files_delete_route_accepts_file_ids_with_matching_page_revision(tmp_pat
             "failed_count": 0,
             "delete_from_disk": kwargs["delete_from_disk"],
         }
-
-    monkeypatch.setattr(route_module, "send_json", fake_send_json)
 
     deps = SimpleNamespace(
         read_json_body=lambda _handler, *, max_body_size: {
@@ -550,13 +534,13 @@ def test_files_delete_route_accepts_file_ids_with_matching_page_revision(tmp_pat
         required_choice=lambda value, *, name, choices: value if value in choices else (_ for _ in ()).throw(ValueError(name)),
         optional_string=lambda value: value if isinstance(value, str) else None,
         coerce_bool=lambda value, *, default: default if value is None else bool(value),
-            database=lambda _path: _DatabaseContext(),
-            review_selection_revision=lambda _connection, **kwargs: "rev-match",
-            list_review_browser_file_ids=lambda _connection, **kwargs: [] if kwargs.get("after_id", 0) else [1, 2, 3],
-            get_preview_cache_root=lambda _connection, *, db_path, persist: preview_root,
-            delete_files=fake_delete_files,
+        database=lambda _path: _DatabaseContext(),
+        review_selection_revision=lambda _connection, **kwargs: "rev-match",
+        list_review_browser_file_ids=lambda _connection, **kwargs: [] if kwargs.get("after_id", 0) else [1, 2, 3],
+        get_preview_cache_root=lambda _connection, *, db_path, persist: preview_root,
+        delete_files=fake_delete_files,
     )
-    context = route_module.WebRouteContext(
+    context = web_route_common.WebRouteContext(
         db_path=tmp_path / "shotsieve.db",
         operation_lock=threading.Lock(),
         scan_registry=None,
@@ -567,7 +551,7 @@ def test_files_delete_route_accepts_file_ids_with_matching_page_revision(tmp_pat
         media_mime_fallbacks={},
         dependencies=deps,
     )
-    result = route_module._execute_delete_request(
+    result = web_route_files._execute_delete_request(
         context,
         deps.read_json_body(None, max_body_size=1024),
         progress_callback=None,
@@ -577,8 +561,8 @@ def test_files_delete_route_accepts_file_ids_with_matching_page_revision(tmp_pat
     assert result["deleted_count"] == 3
 
 
-def test_files_delete_route_rejects_file_ids_with_mismatched_page_revision(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    from shotsieve import web_routes as route_module
+def test_files_delete_route_rejects_file_ids_with_mismatched_page_revision(tmp_path: Path):
+    from shotsieve import web_route_common, web_route_files
 
     connection = object()
     preview_root = (tmp_path / "previews").resolve()
@@ -610,7 +594,7 @@ def test_files_delete_route_rejects_file_ids_with_mismatched_page_revision(tmp_p
         get_preview_cache_root=lambda _connection, *, db_path, persist: preview_root,
         delete_files=lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("delete_files should not be called with stale revision")),
     )
-    context = route_module.WebRouteContext(
+    context = web_route_common.WebRouteContext(
         db_path=tmp_path / "shotsieve.db",
         operation_lock=threading.Lock(),
         scan_registry=None,
@@ -623,7 +607,7 @@ def test_files_delete_route_rejects_file_ids_with_mismatched_page_revision(tmp_p
     )
 
     with pytest.raises(ValueError, match="Selected results changed"):
-        route_module._execute_delete_request(
+        web_route_files._execute_delete_request(
             context,
             deps.read_json_body(None, max_body_size=1024),
             progress_callback=None,
@@ -632,7 +616,7 @@ def test_files_delete_route_rejects_file_ids_with_mismatched_page_revision(tmp_p
 
 
 def test_files_delete_route_rejects_file_ids_without_page_revision(tmp_path: Path):
-    from shotsieve import web_routes as route_module
+    from shotsieve import web_route_common, web_route_files
 
     connection = object()
     preview_root = (tmp_path / "previews").resolve()
@@ -658,7 +642,7 @@ def test_files_delete_route_rejects_file_ids_without_page_revision(tmp_path: Pat
         get_preview_cache_root=lambda _connection, *, db_path, persist: preview_root,
         delete_files=lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("delete_files should not be called without revision")),
     )
-    context = route_module.WebRouteContext(
+    context = web_route_common.WebRouteContext(
         db_path=tmp_path / "shotsieve.db",
         operation_lock=threading.Lock(),
         scan_registry=None,
@@ -671,7 +655,7 @@ def test_files_delete_route_rejects_file_ids_without_page_revision(tmp_path: Pat
     )
 
     with pytest.raises(ValueError, match="selection_revision is required"):
-        route_module._execute_delete_request(
+        web_route_files._execute_delete_request(
             context,
             deps.read_json_body(None, max_body_size=1024),
             progress_callback=None,
@@ -680,7 +664,7 @@ def test_files_delete_route_rejects_file_ids_without_page_revision(tmp_path: Pat
 
 
 def test_files_delete_route_rejects_review_browser_selection_without_root(tmp_path: Path):
-    from shotsieve import web_routes as route_module
+    from shotsieve import web_route_common, web_route_files
 
     connection = object()
 
@@ -710,7 +694,7 @@ def test_files_delete_route_rejects_review_browser_selection_without_root(tmp_pa
         get_preview_cache_root=lambda _connection, *, db_path, persist: (_ for _ in ()).throw(AssertionError("preview cache should not be queried after invalid selection")),
         delete_files=lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("delete_files should not be called after invalid selection")),
     )
-    context = route_module.WebRouteContext(
+    context = web_route_common.WebRouteContext(
         db_path=tmp_path / "shotsieve.db",
         operation_lock=threading.Lock(),
         scan_registry=None,
@@ -723,7 +707,7 @@ def test_files_delete_route_rejects_review_browser_selection_without_root(tmp_pa
     )
 
     with pytest.raises(ValueError, match="selection.root is required for destructive bulk operations"):
-        route_module._execute_delete_request(
+        web_route_files._execute_delete_request(
             context,
             deps.read_json_body(None, max_body_size=1024),
             progress_callback=None,

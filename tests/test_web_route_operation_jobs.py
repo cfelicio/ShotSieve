@@ -20,7 +20,7 @@ from conftest import create_image, find_free_port
 
 
 def test_operation_job_launcher_owns_shared_lifecycle(monkeypatch, tmp_path: Path):
-    from shotsieve import web_routes as route_module
+    from shotsieve import web_route_common, web_route_jobs
     from shotsieve.web_route_jobs import _start_operation_job
 
     registry = JobRegistry()
@@ -36,12 +36,12 @@ def test_operation_job_launcher_owns_shared_lifecycle(monkeypatch, tmp_path: Pat
             self.target()
 
     monkeypatch.setattr(
-        route_module,
+        web_route_jobs,
         "try_acquire_operation_lock",
         lambda _handler, context: context.operation_lock.acquire(blocking=False),
     )
     monkeypatch.setattr(
-        route_module,
+        web_route_jobs,
         "send_json",
         lambda _handler, payload: captured.setdefault("start", payload),
     )
@@ -49,7 +49,7 @@ def test_operation_job_launcher_owns_shared_lifecycle(monkeypatch, tmp_path: Pat
     deps = SimpleNamespace(
         thread_factory=lambda *, target, daemon: SynchronousThread(target),
     )
-    context = route_module.WebRouteContext(
+    context = web_route_common.WebRouteContext(
         db_path=tmp_path / "shotsieve.db",
         operation_lock=operation_lock,
         scan_registry=None,
@@ -90,7 +90,7 @@ def test_operation_job_launcher_owns_shared_lifecycle(monkeypatch, tmp_path: Pat
 
 
 def test_synchronous_compatibility_operation_uses_lifecycle_admission(monkeypatch, tmp_path: Path):
-    from shotsieve import web_routes as route_module
+    from shotsieve import web_route_common, web_route_jobs
     from shotsieve.web_route_jobs import _run_admitted_operation
 
     operation_lock = threading.Lock()
@@ -100,7 +100,7 @@ def test_synchronous_compatibility_operation_uses_lifecycle_admission(monkeypatc
         accepting_operations=True,
     )
     handler = SimpleNamespace(server=server)
-    context = route_module.WebRouteContext(
+    context = web_route_common.WebRouteContext(
         db_path=tmp_path / "shotsieve.db",
         operation_lock=operation_lock,
         scan_registry=None,
@@ -117,7 +117,7 @@ def test_synchronous_compatibility_operation_uses_lifecycle_admission(monkeypatc
     result: list[tuple[bool, object | None]] = []
 
     monkeypatch.setattr(
-        route_module,
+        web_route_jobs,
         "send_json_error",
         lambda _handler, status, message: errors.append((status, message)),
     )
@@ -156,8 +156,7 @@ def test_analysis_job_launcher_releases_operation_lock_after_worker_finishes(
     monkeypatch,
     tmp_path: Path,
 ) -> None:
-    from shotsieve import web_routes as route_module
-    from shotsieve import web_route_jobs
+    from shotsieve import web_route_common, web_route_jobs
 
     operation_lock = threading.Lock()
     registry = JobRegistry()
@@ -173,7 +172,7 @@ def test_analysis_job_launcher_releases_operation_lock_after_worker_finishes(
     dependencies = SimpleNamespace(
         thread_factory=lambda *, target, daemon: SynchronousThread(target),
     )
-    context = route_module.WebRouteContext(
+    context = web_route_common.WebRouteContext(
         db_path=tmp_path / "analysis.db",
         operation_lock=operation_lock,
         scan_registry=registry,
@@ -185,12 +184,12 @@ def test_analysis_job_launcher_releases_operation_lock_after_worker_finishes(
         dependencies=dependencies,
     )
     monkeypatch.setattr(
-        route_module,
+        web_route_jobs,
         "try_acquire_operation_lock",
         lambda _handler, ctx: ctx.operation_lock.acquire(blocking=False),
     )
     monkeypatch.setattr(
-        route_module,
+        web_route_jobs,
         "send_json",
         lambda _handler, payload: captured.setdefault("start", payload),
     )
