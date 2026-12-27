@@ -689,5 +689,132 @@ def test_reconcile_catalog_pairs_batches_queries_and_mirrors_metadata(tmp_path: 
         connection.close()
 
 
+def test_reconcile_catalog_pairs_syncs_multi_raw_companions_transitively(tmp_path: Path) -> None:
+    db_path = tmp_path / "catalog.db"
+    photo_dir = tmp_path / "photos"
+    photo_dir.mkdir()
+    initialize_database(db_path)
+
+    connection = connect(db_path)
+    try:
+        def insert_file(name: str, fmt: str, size: int, mtime: float) -> int:
+            path = photo_dir / name
+            path.write_bytes(b"x" * size)
+            return int(
+                connection.execute(
+                    "INSERT INTO files(path, path_key, format, size_bytes, modified_time, width, height, scan_status) "
+                    "VALUES(?, ?, ?, ?, ?, 10, 10, 'ready')",
+                    (str(path), normalize_resolved_path(path), fmt, size, mtime),
+                ).lastrowid
+            )
+
+        def insert_score(file_id: int, score: float, mtime: float, size: int) -> None:
+            connection.execute(
+                """
+                INSERT INTO scores(
+                    file_id, overall_score, learned_backend, learned_raw_score,
+                    learned_score_normalized, learned_confidence, source_modified_time,
+                    source_size_bytes, preset_name, model_version,
+                    image_conversion_version, computed_time
+                )
+                VALUES(?, ?, 'topiq_nr', ?, ?, 0.9, ?, ?, 'learned_only', 'v1', 'c1', '2026-01-01T00:00:00Z')
+                """,
+                (file_id, score, score / 100.0, score, mtime, size),
+            )
+
+        # Case 1 (forward ID order): scored/reviewed ARW + unscored JPG + unscored DNG.
+        fwd_arw = insert_file("IMG_FWD.arw", "arw", 11, 1001.0)
+        fwd_jpg = insert_file("IMG_FWD.jpg", "jpg", 3, 1002.0)
+        fwd_dng = insert_file("IMG_FWD.dng", "dng", 13, 1003.0)
+        insert_score(fwd_arw, 80.0, 1001.0, 11)
+        connection.execute(
+            "INSERT INTO review_state(file_id, decision_state, delete_marked, export_marked, updated_time) "
+            "VALUES(?, 'export', 0, 1, '2026-01-01T00:00:00Z')",
+            (fwd_arw,),
+        )
+
+        # Case 2 (reverse ID order): unscored DNG + unscored JPG + scored/reviewed ARW.
+        rev_dng = insert_file("IMG_REV.dng", "dng", 17, 2001.0)
+        rev_jpg = insert_file("IMG_REV.jpg", "jpg", 5, 2002.0)
+        rev_arw = insert_file("IMG_REV.arw", "arw", 19, 2003.0)
+        insert_score(rev_arw, 75.0, 2003.0, 19)
+        connection.execute(
+            "INSERT INTO review_state(file_id, decision_state, delete_marked, export_marked, updated_time) "
+            "VALUES(?, 'delete', 1, 0, '2026-01-01T00:00:00Z')",
+            (rev_arw,),
+        )
+
+        # Case 3 (two scored companions + unscored primary): primary takes first
+        # companion deterministically and existing companion scores are preserved.
+        conf_arw = insert_file("IMG_CONF.arw", "arw", 21, 3001.0)
+        conf_jpg = insert_file("IMG_CONF.jpg", "jpg", 7, 3002.0)
+        conf_dng = insert_file("IMG_CONF.dng", "dng", 23, 3003.0)
+        insert_score(conf_arw, 88.0, 3001.0, 21)
+        insert_score(conf_dng, 62.0, 3003.0, 23)
+        connection.commit()
+
+        newly_linked = reconcile_catalog_pairs(connection)
+        connection.commit()
+
+        assert newly_linked == 6
+
+        for fid, expected_mtime, expected_size in (
+            (fwd_arw, 1001.0, 11),
+            (fwd_jpg, 1002.0, 3),
+            (fwd_dng, 1003.0, 13),
+        ):
+            score_row = connection.execute(
+                "SELECT overall_score, source_modified_time, source_size_bytes FROM scores WHERE file_id = ?",
+                (fid,),
+            ).fetchone()
+            assert score_row is not None
+            assert score_row["overall_score"] == 80.0
+            assert score_row["source_modified_time"] == expected_mtime
+            assert score_row["source_size_bytes"] == expected_size
+
+            review_row = connection.execute(
+                "SELECT decision_state, delete_marked, export_marked FROM review_state WHERE file_id = ?",
+                (fid,),
+            ).fetchone()
+            assert review_row is not None
+            assert review_row["decision_state"] == "export"
+            assert int(review_row["delete_marked"]) == 0
+            assert int(review_row["export_marked"]) == 1
+
+        for fid, expected_mtime, expected_size in (
+            (rev_dng, 2001.0, 17),
+            (rev_jpg, 2002.0, 5),
+            (rev_arw, 2003.0, 19),
+        ):
+            score_row = connection.execute(
+                "SELECT overall_score, source_modified_time, source_size_bytes FROM scores WHERE file_id = ?",
+                (fid,),
+            ).fetchone()
+            assert score_row is not None
+            assert score_row["overall_score"] == 75.0
+            assert score_row["source_modified_time"] == expected_mtime
+            assert score_row["source_size_bytes"] == expected_size
+
+            review_row = connection.execute(
+                "SELECT decision_state, delete_marked, export_marked FROM review_state WHERE file_id = ?",
+                (fid,),
+            ).fetchone()
+            assert review_row is not None
+            assert review_row["decision_state"] == "delete"
+            assert int(review_row["delete_marked"]) == 1
+            assert int(review_row["export_marked"]) == 0
+
+        conf_scores = {
+            int(row["file_id"]): row["overall_score"]
+            for row in connection.execute(
+                "SELECT file_id, overall_score FROM scores WHERE file_id IN (?, ?, ?)",
+                (conf_arw, conf_jpg, conf_dng),
+            ).fetchall()
+        }
+        assert conf_scores == {conf_arw: 88.0, conf_jpg: 88.0, conf_dng: 62.0}
+    finally:
+        connection.close()
+
+
 
 

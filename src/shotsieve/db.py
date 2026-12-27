@@ -442,13 +442,25 @@ def _sync_new_pair_metadata_batch(
     score_transfers: list[tuple[int, sqlite3.Row]] = []
     review_transfers: list[tuple[int, sqlite3.Row]] = []
     score_target_ids: set[int] = set()
+
+    def _queue_transfer(src_id: int, dst_id: int) -> None:
+        if src_id in scores_by_file_id and dst_id not in scores_by_file_id:
+            src_score = scores_by_file_id[src_id]
+            scores_by_file_id[dst_id] = src_score
+            score_transfers.append((dst_id, src_score))
+            score_target_ids.add(dst_id)
+        if src_id in review_by_file_id and dst_id not in review_by_file_id:
+            src_review = review_by_file_id[src_id]
+            review_by_file_id[dst_id] = src_review
+            review_transfers.append((dst_id, src_review))
+
+    # Propagate companion -> primary first, then primary -> companion, so
+    # multi-RAW companions sharing one primary stay synchronized regardless
+    # of files.id order and never queue duplicate transfers for the primary.
     for primary_id, companion_id in pairs:
-        for src_id, dst_id in ((primary_id, companion_id), (companion_id, primary_id)):
-            if src_id in scores_by_file_id and dst_id not in scores_by_file_id:
-                score_transfers.append((dst_id, scores_by_file_id[src_id]))
-                score_target_ids.add(dst_id)
-            if src_id in review_by_file_id and dst_id not in review_by_file_id:
-                review_transfers.append((dst_id, review_by_file_id[src_id]))
+        _queue_transfer(companion_id, primary_id)
+    for primary_id, companion_id in pairs:
+        _queue_transfer(primary_id, companion_id)
 
     if score_transfers:
         file_meta_by_id: dict[int, tuple[object, object]] = {}
