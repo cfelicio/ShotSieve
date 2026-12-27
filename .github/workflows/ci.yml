@@ -126,3 +126,43 @@ jobs:
           "$wheel_venv/bin/python" -m pip check
           "$wheel_venv/bin/python" -c "from importlib.resources import files; assert files('shotsieve').joinpath('static/index.html').is_file()"
           "$wheel_venv/bin/shotsieve-desktop" --help
+
+  dependency-audit:
+    name: dependency-audit
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+          cache: pip
+
+      - name: Install package and pip-audit
+        run: |
+          python -m pip install --upgrade pip setuptools wheel packaging pip-audit
+          python -m pip install -e ".[test]"
+
+      - name: Audit installed core and test dependencies
+        shell: bash
+        run: |
+          # Upstream-blocked advisory with zero PIL.ImageMath usage in ShotSieve:
+          # - GHSA-rr9w-vmjp-9cg9 (Pillow<=13.0.0; re-check when Pillow >13.0.0 ships)
+          python -m pip_audit --skip-editable --strict \
+            --ignore-vuln GHSA-rr9w-vmjp-9cg9
+
+      - name: Audit pinned release and model constraints
+        shell: bash
+        run: |
+          pinned_reqs="$RUNNER_TEMP/shotsieve-pinned-constraints.txt"
+          grep -h -E '^[A-Za-z0-9_.-]+==' scripts/release-constraints.txt scripts/release-constraints-torch.txt | tr -d '\r' > "$pinned_reqs"
+          # Accepted/blocked advisories tracked in .agent/AUDIT.md:
+          # - GHSA-h35f-9h28-mq5c, GHSA-xmj3-9gf7-h52w: setuptools==81.0.0 (SEC-02, pkg_resources for openai-clip==1.0.1; review 2027-03-20)
+          # - GHSA-p9cj-vqc4-6qf6: transformers==5.17.0 (SEC-05/CUR-01, transformers serve unused; fix >=5.25.0 requires huggingface-hub>=2.4.0)
+          python -m pip_audit --no-deps --disable-pip --strict -r "$pinned_reqs" \
+            --ignore-vuln GHSA-h35f-9h28-mq5c \
+            --ignore-vuln GHSA-xmj3-9gf7-h52w \
+            --ignore-vuln GHSA-p9cj-vqc4-6qf6
