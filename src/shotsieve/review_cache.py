@@ -5,7 +5,7 @@ import json
 import os
 import stat
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 from typing import Any, Callable, Iterable, Sequence
 
@@ -25,6 +25,7 @@ from shotsieve.models import (
     observe_filesystem_path,
 )
 from shotsieve.preview import clear_preview_cache_dir, delete_managed_preview_file
+from shotsieve.web_security import is_within_root as _is_within_dir
 
 _MISSING_CACHE_TOKEN_VERSION = "missing-cache-v1"
 
@@ -40,7 +41,7 @@ class _DeleteRowOutcome:
     needs_rollback: bool = False
 
 
-class _MissingEntryState(str, Enum):
+class _MissingEntryState(StrEnum):
     """Lifecycle states for a root-scoped missing-cache candidate."""
 
     OBSERVED_MISSING = "observed_missing"
@@ -89,14 +90,6 @@ def _trusted_delete_roots(connection) -> tuple[Path, ...]:
         except OSError:
             continue
     return tuple(dict.fromkeys(roots))
-
-
-def _is_within_dir(path: Path, candidate_dir: Path) -> bool:
-    try:
-        path.relative_to(candidate_dir)
-        return True
-    except ValueError:
-        return False
 
 
 def _resolve_source_path_within_roots(

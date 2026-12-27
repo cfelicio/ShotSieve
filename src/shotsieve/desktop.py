@@ -136,6 +136,25 @@ def _clear_tqdm_module_cache() -> None:
             sys.modules.pop(module_name, None)
 
 
+def _format_learned_iqa_import_diagnostic(exc: Exception) -> str:
+    details: list[str] = [f"{type(exc).__name__}: {exc}"]
+    missing_module_name = getattr(exc, "name", None)
+    if isinstance(missing_module_name, str) and missing_module_name:
+        module_root = missing_module_name.split(".", 1)[0].casefold()
+        suggested_package = LEARNED_IQA_MISSING_MODULE_PACKAGE_HINTS.get(module_root)
+        if suggested_package:
+            details.append(
+                f"missing module '{missing_module_name}' (suggested package: {suggested_package})"
+            )
+        else:
+            details.append(f"missing module '{missing_module_name}'")
+
+    trace_text = traceback.format_exc(limit=6).strip()
+    if trace_text:
+        details.append(trace_text)
+    return " | ".join(details)
+
+
 def _learned_iqa_runtime_import_diagnostic() -> str | None:
     _clear_pyiqa_module_cache()
     _clear_transformers_module_cache()
@@ -157,23 +176,7 @@ def _learned_iqa_runtime_import_diagnostic() -> str | None:
     try:
         importlib.import_module("pyiqa")
     except Exception as exc:
-        details: list[str] = [f"{type(exc).__name__}: {exc}"]
-
-        missing_module_name = getattr(exc, "name", None)
-        if isinstance(missing_module_name, str) and missing_module_name:
-            module_root = missing_module_name.split(".", 1)[0].casefold()
-            suggested_package = LEARNED_IQA_MISSING_MODULE_PACKAGE_HINTS.get(module_root)
-            if suggested_package:
-                details.append(
-                    f"missing module '{missing_module_name}' (suggested package: {suggested_package})"
-                )
-            else:
-                details.append(f"missing module '{missing_module_name}'")
-
-        trace_text = traceback.format_exc(limit=6).strip()
-        if trace_text:
-            details.append(trace_text)
-        return " | ".join(details)
+        return _format_learned_iqa_import_diagnostic(exc)
 
     try:
         transformers_module = importlib.import_module("transformers")
@@ -182,22 +185,7 @@ def _learned_iqa_runtime_import_diagnostic() -> str | None:
         # sidecar is repaired before the user reaches model preparation.
         getattr(transformers_module, "AutoModelForImageTextToText")
     except Exception as exc:
-        details = [f"{type(exc).__name__}: {exc}"]
-        missing_module_name = getattr(exc, "name", None)
-        if isinstance(missing_module_name, str) and missing_module_name:
-            module_root = missing_module_name.split(".", 1)[0].casefold()
-            suggested_package = LEARNED_IQA_MISSING_MODULE_PACKAGE_HINTS.get(module_root)
-            if suggested_package:
-                details.append(
-                    f"missing module '{missing_module_name}' (suggested package: {suggested_package})"
-                )
-            else:
-                details.append(f"missing module '{missing_module_name}'")
-
-        trace_text = traceback.format_exc(limit=6).strip()
-        if trace_text:
-            details.append(trace_text)
-        return " | ".join(details)
+        return _format_learned_iqa_import_diagnostic(exc)
 
     try:
         # TOPIQ's architecture module imports FaceRestoreHelper even for the
@@ -205,22 +193,7 @@ def _learned_iqa_runtime_import_diagnostic() -> str | None:
         # sidecar missing facexlib is repaired before model preparation.
         importlib.import_module("pyiqa.archs.topiq_arch")
     except Exception as exc:
-        details = [f"{type(exc).__name__}: {exc}"]
-        missing_module_name = getattr(exc, "name", None)
-        if isinstance(missing_module_name, str) and missing_module_name:
-            module_root = missing_module_name.split(".", 1)[0].casefold()
-            suggested_package = LEARNED_IQA_MISSING_MODULE_PACKAGE_HINTS.get(module_root)
-            if suggested_package:
-                details.append(
-                    f"missing module '{missing_module_name}' (suggested package: {suggested_package})"
-                )
-            else:
-                details.append(f"missing module '{missing_module_name}'")
-
-        trace_text = traceback.format_exc(limit=6).strip()
-        if trace_text:
-            details.append(trace_text)
-        return " | ".join(details)
+        return _format_learned_iqa_import_diagnostic(exc)
 
     return None
 

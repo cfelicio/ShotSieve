@@ -26,6 +26,7 @@ from shotsieve.image_conversion import (
     open_image_with_warnings,
     prepare_image_for_rgb,
 )
+from shotsieve.web_security import is_within_root as _is_within_dir
 
 try:
     from pillow_heif import register_heif_opener
@@ -580,14 +581,6 @@ def clear_preview_cache_dir(
                 raise
 
     return removed_count
-
-
-def _is_within_dir(path: Path, candidate_dir: Path) -> bool:
-    try:
-        path.relative_to(candidate_dir)
-        return True
-    except ValueError:
-        return False
 
 
 def _looks_like_managed_preview_file(path: Path) -> bool:
