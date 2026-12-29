@@ -151,7 +151,8 @@ jobs:
         run: |
           # Upstream-blocked advisory with zero PIL.ImageMath usage in ShotSieve:
           # - GHSA-rr9w-vmjp-9cg9 (Pillow<=13.0.0; re-check when Pillow >13.0.0 ships)
-          python -m pip_audit --skip-editable --strict \
+          # Omit --strict here because --skip-editable intentionally skips local editable shotsieve.
+          python -m pip_audit --skip-editable \
             --ignore-vuln GHSA-rr9w-vmjp-9cg9
 
       - name: Audit pinned release and model constraints
