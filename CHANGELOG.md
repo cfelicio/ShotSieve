@@ -2,6 +2,46 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.5.7] - 2026-12-29
+
+### Fixed
+
+- Normalized distribution names when checking frozen learned-IQA sidecar
+  installation results so non-1 `pyiqa` pip exit codes surface verbatim and
+  `pyiqa` is excluded from secondary optional-dependency warnings.
+- Rejected booleans, non-finite floats (`nan`, `inf`, `-inf`), and invalid
+  numeric strings with HTTP `400` across optional review/selection filter
+  payloads.
+- Logged warnings instead of silently ignoring failures during post-scan
+  catalog pair reconciliation and companion RAW score mirroring.
+- Synchronized multi-RAW companion metadata transitively in
+  `reconcile_catalog_pairs` regardless of `files.id` order without queuing
+  duplicate primary inserts.
+
+### Performance
+
+- Batched companion `path_key` lookups, `file_pairs` inserts, and metadata
+  mirroring in `reconcile_catalog_pairs` to eliminate N+1 SQL round-trips
+  after scans.
+
+### Security
+
+- Raised the `[build-system]` `setuptools` floor to `>=84.1.0`
+  (`GHSA-xmj3-9gf7-h52w`).
+- Added a blocking `dependency-audit` (`pip-audit`) job to `.github/workflows/ci.yml`
+  covering installed core/test dependencies and pinned release constraints with
+  explicit dated ignores for documented accepted or upstream-blocked
+  advisories.
+
+### Changed
+
+- Pruned obsolete `web_routes.py` monkeypatch adapter indirection, unused
+  `_scan_runner` aliases, circular lazy imports between `web_route_files.py`
+  and `web_route_jobs.py`, and unused `learned_iqa.py` facade re-exports.
+- Refactored embedded pip sidecar installation, `export_files` destination and
+  pair-target helpers, desktop import diagnostics, and shared path-containment
+  checks, and derived the sidecar download `User-Agent` from package version.
+
 ## [0.5.6] - 2026-12-24
 
 ### Fixed
